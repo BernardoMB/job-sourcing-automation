@@ -85,6 +85,16 @@ def test_busy_time_comes_from_every_calendar_you_own(monkeypatch):
     assert [b["title"] for b in busy] == ["Busy", "Busy (Work (Synced))"]
 
 
+def test_a_translated_reply_still_counts_as_offering_the_times():
+    slot = {"start": "2026-12-07T15:45:00+00:00", "end": "2026-12-07T18:30:00+00:00", "daily": True,
+            "day": "Mon Dec 7", "hours": "9:45 AM - 12:30 PM", "label": "Mon Dec 7, 9:45 AM - 12:30 PM CST"}
+    draft = {"actions_json": json.dumps([{"type": "send_whatsapp", "payload": {
+        "text": "¡Hola! Mi disponibilidad:\nLun 7 dic: 9:45 AM - 12:30 PM"}}])}
+    assert availability.mentions(draft, [slot])
+    draft["actions_json"] = json.dumps([{"type": "send_whatsapp", "payload": {"text": "Gracias, te escribo pronto."}}])
+    assert not availability.mentions(draft, [slot])
+
+
 def test_offered_times_must_still_fit_a_free_stretch():
     now = utcnow()
     window = [(now + timedelta(days=1), now + timedelta(days=1, hours=4))]

@@ -32,7 +32,9 @@ def mentions(draft: dict[str, Any], slots: list[dict[str, Any]]) -> bool:
                     for a in actions if a.get("type") in ("send_email", "send_linkedin", "send_whatsapp"))
     if not text:
         return False
-    return any((s.get("day") and s["day"] in text) or (s.get("label") and s["label"] in text) for s in slots)
+    # A reply in another language translates the day names ("Lun 7 dic"), never the time ranges.
+    return any((s.get("day") and s["day"] in text) or (s.get("hours") and s["hours"] in text)
+               or (s.get("label") and s["label"] in text) for s in slots)
 
 
 async def free_windows(hub: Any, cfg: Config, until: datetime) -> list[tuple[datetime, datetime]]:
