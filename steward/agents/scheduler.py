@@ -7,12 +7,12 @@ right before anything is booked.
 from __future__ import annotations
 
 import unicodedata
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
 
 from steward.agents.base import AgentContext
 from steward.mcp_hub import MCPToolError
-from steward.timeutil import fmt_range, parse_iso, to_iso, utcnow
+from steward.timeutil import fmt_range, parse_iso, to_iso, tz, utcnow
 
 SCHEDULING_CATEGORIES = {"availability_request", "interview_request"}
 FREE_MAIL = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com",
@@ -83,16 +83,35 @@ def replies_by_email(event: dict[str, Any]) -> bool:
     return ((raw.get("reply_via") or {}).get("channel") or raw.get("channel") or event.get("source")) == "email"
 
 
+def availability_end(ctx: AgentContext, now: datetime) -> datetime:
+    """The end of the last of your next N working days (scheduling.availability_business_days). The first day that
+    can still be offered (after the minimum notice) counts as day one when it is a working day."""
+    sch, zone = ctx.cfg.scheduling, tz(ctx.cfg.profile.timezone)
+    day = (now + timedelta(hours=sch.min_notice_hours)).astimezone(zone).date()
+    counted = 1 if day.weekday() in sch.working_days else 0
+    while counted < max(1, sch.availability_business_days):
+        day += timedelta(days=1)
+        counted += day.weekday() in sch.working_days
+    return datetime.combine(day, time(23, 59), tzinfo=zone)
+
+
+def _clock(d: datetime) -> str:
+    return d.strftime("%I:%M %p").lstrip("0")
+
+
 async def offer(ctx: AgentContext, event: dict[str, Any], start, end, duration: int) -> list[dict[str, str]]:
-    """The times a reply offers: by email, your free hours for each working day of the next two weeks;
-    elsewhere (LinkedIn, WhatsApp), a few slots between start and end."""
-    if not replies_by_email(event):
-        return await slots_between(ctx, start, end, duration)
-    now = utcnow()
+    """The times a reply offers, on every channel: your free hours for each of your next N working days
+    (scheduling.availability_business_days), so the recruiter can pick any day."""
+    now, zone = utcnow(), tz(ctx.cfg.profile.timezone)
     res = await ctx.hub.call("calendar", "find_free_windows", {
-        "window_start": to_iso(now), "window_end": to_iso(now + timedelta(days=ctx.cfg.scheduling.email_availability_days)),
-        "min_minutes": duration})
-    return [{**w, "label": label(ctx, w["start"], w["end"]), "daily": True} for w in res.get("windows", [])]
+        "window_start": to_iso(now), "window_end": to_iso(availability_end(ctx, now)), "min_minutes": duration})
+    out = []
+    for w in res.get("windows", []):
+        s, e = parse_iso(w["start"]).astimezone(zone), parse_iso(w["end"]).astimezone(zone)
+        out.append({**w, "label": label(ctx, w["start"], w["end"]), "daily": True,
+                    "day": f"{s.strftime('%a %b')} {s.day}", "hours": f"{_clock(s)} - {_clock(e)}",
+                    "zone": s.strftime("%Z")})
+    return out
 
 
 async def plan(ctx: AgentContext, event: dict[str, Any], cls: dict[str, Any]) -> dict[str, Any]:

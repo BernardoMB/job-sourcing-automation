@@ -5,7 +5,8 @@ and replies through. It keeps its login in auth_info/ and its messages in data/w
 own folder on this computer. Out of the box it opens its login QR code on quickchart.io, a public website;
 Job Sourcer patches that line out and shows the QR code here instead. It also fixes a bug that stores the text
 "undefined" as a chat's last-message time (which breaks "most recently active first"), and repairs the times
-already stored. Nothing here reads the login files or the messages' text.
+already stored. Nothing here reads the messages' text; of the login files, only the linked account's own id
+(your phone number) is read, so replies can share it.
 """
 
 from __future__ import annotations
@@ -28,6 +29,13 @@ _PATCHED = "// Job Sourcer patch: the QR code is shown locally, never sent to a 
 # storeChat() writes String(undefined) when an update has no time; == null also catches undefined.
 _TIME_LINE = "          : chat.last_message_time === null\n"
 _TIME_FIXED = "          : chat.last_message_time == null // Job Sourcer patch: no \"undefined\" times\n"
+# Its history sync and chat updates store WhatsApp's own chat time, which can be older than the newest stored
+# message. Overwriting with it moves a chat back in time, and Job Sourcer then skips the chat's new messages.
+_UPSERT_LINE = "                last_message_time = COALESCE(excluded.last_message_time, last_message_time)\n"
+_UPSERT_FIXED = ("                last_message_time = CASE WHEN excluded.last_message_time IS NULL THEN last_message_time "
+                 "WHEN last_message_time IS NULL OR last_message_time = 'undefined' "
+                 "OR excluded.last_message_time > last_message_time THEN excluded.last_message_time "
+                 "ELSE last_message_time END -- Job Sourcer patch: never back in time\n")
 
 
 def main_file(folder: Path) -> Path:
@@ -42,6 +50,39 @@ def linked(folder: Path) -> bool:
     return (folder / "auth_info" / "creds.json").exists()
 
 
+def logged_out(folder: Path, tail_bytes: int = 1_000_000) -> bool:
+    """Whether WhatsApp's latest word to this computer is "logged out": the linked device was removed on the phone
+    or expired. The login files stay behind, but the upstream can no longer connect with them. Only the end of
+    wa-logs.txt is read (it grows without limit)."""
+    log = folder / "wa-logs.txt"
+    if not log.exists():
+        return False
+    with open(log, "rb") as f:
+        f.seek(max(0, log.stat().st_size - tail_bytes))
+        text = f.read().decode("utf-8", errors="replace")
+    return text.rfind("Logged Out") > text.rfind("Connection opened")
+
+
+def own_number(folder: Path | None) -> str:
+    """The phone number of the WhatsApp account this computer is linked to, in international form ("+52...");
+    empty when not linked. Only the account id is read from the login file, nothing else."""
+    try:
+        me = (json.loads((folder / "auth_info" / "creds.json").read_text(encoding="utf-8")).get("me") or {})
+    except (OSError, ValueError, TypeError, AttributeError):
+        return ""
+    digits = "".join(ch for ch in str(me.get("id", "")).split(":")[0].split("@")[0] if ch.isdigit())
+    if len(digits) == 13 and digits.startswith("521"):  # Mexican mobiles: WhatsApp keeps the old "1" after +52
+        digits = "52" + digits[3:]
+    return f"+{digits}" if len(digits) >= 8 else ""
+
+
+def retire_login(folder: Path) -> Path:
+    """Move a logged-out login aside (nothing is deleted) so the next link starts with a fresh QR code."""
+    target = folder / f"auth_info.logged-out-{time.strftime('%Y%m%d-%H%M%S')}"
+    (folder / "auth_info").rename(target)
+    return target
+
+
 def patched(folder: Path) -> bool | None:
     """Whether the QR code stays on this computer and chat times are stored correctly (None when the files are
     not there to tell)."""
@@ -49,7 +90,8 @@ def patched(folder: Path) -> bool | None:
     if not source.exists() or not database.exists():
         return None
     text = source.read_text(encoding="utf-8")
-    return (_PATCHED in text or "quickchart.io" not in text) and _TIME_LINE not in database.read_text(encoding="utf-8").replace("\r\n", "\n")
+    db_text = database.read_text(encoding="utf-8").replace("\r\n", "\n")
+    return (_PATCHED in text or "quickchart.io" not in text) and _TIME_LINE not in db_text and _UPSERT_LINE not in db_text
 
 
 def folder_of(cfg: Config) -> Path | None:
@@ -85,8 +127,9 @@ def patch(folder: Path) -> None:
                            "the line that opens quickchart.io yourself before linking.")
     database = folder / "src" / "database.ts"
     text = database.read_text(encoding="utf-8").replace("\r\n", "\n")
-    if _TIME_LINE in text:
-        database.write_text(text.replace(_TIME_LINE, _TIME_FIXED), encoding="utf-8")
+    fixed = text.replace(_TIME_LINE, _TIME_FIXED).replace(_UPSERT_LINE, _UPSERT_FIXED)
+    if fixed != text:
+        database.write_text(fixed, encoding="utf-8")
     repair_chat_times(folder)
 
 

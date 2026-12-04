@@ -311,10 +311,20 @@ def notion_check(cfg: Config) -> dict[str, Any]:
     return _step("notion", title, "warn", detail, "Open the sync log below for details, then press Sync now to retry.")
 
 
+def _whatsapp_number(cfg: Config) -> str:
+    """The linked WhatsApp account's number: replies use it when Setup has no phone."""
+    if cfg.whatsapp.backend != "upstream":
+        return ""
+    from steward import whatsapp_link
+
+    return whatsapp_link.own_number(whatsapp_link.folder_of(cfg))
+
+
 def editable_values(cfg: Config) -> dict[str, Any]:
     p, m = cfg.profile, cfg.mail
     return {
         "profile.name": p.name, "profile.email": p.email, "profile.timezone": p.timezone,
+        "profile.phone": p.phone, "profile.phone_from_whatsapp": _whatsapp_number(cfg),
         "profile.headline": p.headline, "profile.linkedin_url": p.linkedin_url,
         "profile.target_roles": p.target_roles, "profile.preferred_locations": p.preferred_locations,
         "profile.remote_preference": p.remote_preference, "profile.work_authorization": p.work_authorization,

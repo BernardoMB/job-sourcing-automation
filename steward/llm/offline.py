@@ -32,6 +32,11 @@ TIME_RE = re.compile(
 
 CALL_RE = re.compile(r"\b(voicemail|missed call|missed a call)\b", re.I)
 PHONE_RE = re.compile(r"\+?\d[\d\s().-]{8,}\d")
+SALARY_RE = re.compile(r"(?:(?:US|MX)?\$\s?\d[\d,.]*\s?[kK]?(?:\s?[-–]\s?(?:US|MX)?\$?\s?\d[\d,.]*\s?[kK]?)?"
+                       r"(?:\s?(?:USD|MXN|EUR))?|\d[\d,.]*\s?[kK]?\s?(?:USD|MXN|EUR)|(?:USD|MXN|EUR)\s?\d[\d,.]*\s?[kK]?)"
+                       r"(?:\s?(?:netos|brutos|net|gross|neto|bruto))?"
+                       r"(?:\s?(?:(?:/|per |a |al )\s?(?:year|yr|month|mo|hour|hr|mes|año)|monthly|yearly|annual|"
+                       r"mensuales|mensual|anuales|anual))?")
 
 URL_RE = re.compile(r"https?://\S+")
 DUE_RE = re.compile(
@@ -194,6 +199,7 @@ class OfflineLLM:
         primary = categories[0]
         phone = PHONE_RE.search(ev.get("body_text", ""))
         caller = re.search(r"(?:voicemail|call) from ([A-Z][a-z]+(?: [A-Z][a-z]+)?)", text) if call else None
+        pay = SALARY_RE.search(ev.get("body_text", "")) if recruiter else None
         return {
             "is_recruiter_related": recruiter,
             "needs_reply": recruiter and source != "calendar",
@@ -203,6 +209,7 @@ class OfflineLLM:
             "recruiter_name": caller.group(1) if caller else ev.get("sender_name", ""),
             "phone_number": phone.group(0).strip() if phone else "",
             "location": "",
+            "salary": pay.group(0).strip() if pay else "",
             "categories": categories,
             "primary_category": primary,
             "questions": questions,
@@ -352,10 +359,16 @@ class OfflineLLM:
             intro = ("Unfortunately I'm not available at that time. Would any of these work instead?"
                      if kind == "conflict_counter" else "Here are a few times that work for me:")
             if any(s.get("daily") for s in slots):
-                intro = ("Unfortunately I'm not available at that time. Here is my availability for the next two weeks:"
-                         if kind == "conflict_counter" else "Here is my availability for the next two weeks:")
-            lines.append(intro)
-            lines.extend(f"- {s['label']}" for s in slots)
+                from steward.agents.drafter import daily_lines
+
+                days = f"the next {self.cfg.scheduling.availability_business_days} business days"
+                intro = (f"Unfortunately I'm not available at that time. Here is my availability for {days}:"
+                         if kind == "conflict_counter" else f"Here is my availability for {days}:")
+                lines.append(intro)
+                lines.extend(daily_lines(slots))
+            else:
+                lines.append(intro)
+                lines.extend(f"- {s['label']}" for s in slots)
         elif kind == "invite_accept":
             lines.append("I've accepted the invite - looking forward to it.")
         elif kind == "invite_added":

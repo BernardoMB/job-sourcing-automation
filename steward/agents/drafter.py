@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from steward.agents.base import AgentContext, block, call_llm, clamp
@@ -11,10 +12,57 @@ from steward.llm.schemas import CRITIQUE_SCHEMA, DRAFT_SCHEMA
 from steward.taxonomy import stage_label
 
 
+def contact_details(cfg: Any) -> tuple[str, str]:
+    """Your email and phone, as Setup has them; the phone falls back to the linked WhatsApp account's number."""
+    phone = (cfg.profile.phone or "").strip()
+    if not phone and cfg.whatsapp.backend == "upstream":
+        from steward import whatsapp_link
+
+        phone = whatsapp_link.own_number(whatsapp_link.folder_of(cfg))
+    return (cfg.profile.email or "").strip(), phone
+
+
+_EMAIL_ASK = re.compile(r"e-?mail|correo", re.I)
+_PHONE_ASK = re.compile(r"phone|tel[eé]fono|celular|m[oó]vil|mobile|whats\s?app\s+number|n[uú]mero\s+(?:de\s+)?"
+                        r"(?:tel|cel|whats|contacto)", re.I)
+_CONTACT_ASK = re.compile(r"contact|contacto|reach you|localizarte|comunicarnos|medio", re.I)
+# Asking whether something reached them ("confirm the invite reached your email") is not asking for the address.
+_NOT_A_REQUEST = re.compile(r"confirm|\bcheck|\bwhether\b|\barriv|\breached\b|\bgot (?:it|the)\b|lleg[oó]|"
+                            r"\bsi (?:te|le|ya)\b|revis", re.I)
+_SPANISH = re.compile(r"[áéíóúñ¿]|\b(?:tu|su|de|para|correo)\b", re.I)
+
+
+def fill_contact_placeholders(text: str, email: str, phone: str) -> str:
+    """[NEEDS YOUR INPUT: ...] placeholders that only ask for the candidate's email, phone, or how to reach them
+    are filled from Setup: Job Sourcer already knows them, so the candidate is never asked."""
+    from steward.decisions import PLACEHOLDER
+
+    def fill(m: re.Match[str]) -> str:
+        ask = m.group(0)
+        if _NOT_A_REQUEST.search(ask):
+            return ask
+        es = bool(_SPANISH.search(ask))
+        wants_mail, wants_phone = bool(_EMAIL_ASK.search(ask)), bool(_PHONE_ASK.search(ask))
+        if _CONTACT_ASK.search(ask) or (wants_mail and wants_phone):
+            both = [x for x in ((("correo: " if es else "email: ") + email) if email else "",
+                                ("WhatsApp: " + phone) if phone else "") if x]
+            return (" o " if es else " or ").join(both) if both else ask
+        if wants_mail and email:
+            return email
+        if wants_phone and phone:
+            return phone
+        return ask
+
+    return PLACEHOLDER.sub(fill, text or "")
+
+
 def profile_block(ctx: AgentContext) -> dict[str, Any]:
     p = ctx.cfg.profile
+    email, phone = contact_details(ctx.cfg)
     return {
         "name": p.name,
+        "email": email,
+        "phone": phone,
         "headline": p.headline,
         "target_roles": p.target_roles,
         "preferred_locations": p.preferred_locations,
@@ -27,6 +75,20 @@ def profile_block(ctx: AgentContext) -> dict[str, Any]:
         "signature": p.signature or p.name,
         "linkedin_url": p.linkedin_url,
     }
+
+
+def daily_lines(slots: list[dict[str, Any]]) -> list[str]:
+    """Free windows as one compact line per day ("Mon Dec 7: 9:45 AM - 10:45 AM, 11:45 AM - 9:00 PM"), with the
+    time zone stated once, in the first line."""
+    days: dict[str, list[str]] = {}
+    for s in slots:
+        if s.get("day") and s.get("hours"):
+            days.setdefault(s["day"], []).append(s["hours"])
+        else:  # windows from before days were grouped
+            days.setdefault(s["label"], [])
+    zone = next((s.get("zone") for s in slots if s.get("zone")), "")
+    lines = [f"{day}: {', '.join(hours)}" if hours else day for day, hours in days.items()]
+    return ([f"Times in {zone}:"] if zone and lines else []) + lines
 
 
 def schedule_block(sched: dict[str, Any]) -> dict[str, Any]:
@@ -47,9 +109,11 @@ def schedule_block(sched: dict[str, Any]) -> dict[str, Any]:
         }.get(sched.get("kind", "none"), ""),
         "accepted_time": sched.get("accepted_label", ""),
         "calendar_invite_will_be_sent": bool(sched.get("booking")),
-        "slots": [s["label"] for s in sched.get("slots", [])],
-        **({"slots_are": "The candidate's free hours for each working day of the next two weeks. List every one, "
-                         "one per line, exactly as given, and ask which day and time suits them."}
+        "slots": daily_lines(sched["slots"]) if any(s.get("daily") for s in sched.get("slots", []))
+        else [s["label"] for s in sched.get("slots", [])],
+        **({"slots_are": "The candidate's free hours for each of their next working days, one line per day, with "
+                         "the time zone on the first line. List every line exactly as given (translate only the "
+                         "day names when replying in another language), and ask which day and time suits them."}
            if any(s.get("daily") for s in sched.get("slots", [])) else {}),
         "checked": [{"time": c.get("label"), "ok": c.get("ok", c.get("free")), "problems": c.get("problems", [])}
                     for c in sched.get("checks", [])],
@@ -96,8 +160,13 @@ async def draft(
     out["confidence"] = clamp(out.get("confidence"), default=0.5)
     for key in ("answered_questions", "unanswered_questions", "commitments"):
         out[key] = [str(x) for x in out.get(key, []) or []]
-    out["reply_body"] = str(out.get("reply_body", "")).strip()
+    email, phone = contact_details(ctx.cfg)
+    out["reply_body"] = fill_contact_placeholders(str(out.get("reply_body", "")).strip(), email, phone)
     out["reply_subject"] = str(out.get("reply_subject", "")).strip()
+    known = [x for x in (email, phone) if x]  # never list your own email or phone as something to fill in
+    out["unanswered_questions"] = [q for q in out["unanswered_questions"]
+                                   if not (known and fill_contact_placeholders(f"[NEEDS YOUR INPUT: {q}]", email, phone)
+                                           != f"[NEEDS YOUR INPUT: {q}]")]
     return out
 
 

@@ -118,6 +118,44 @@ details.dd > summary::-webkit-details-marker { display: none; }
 .state { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 6px; }
 .state.approved, .state.edited { background: var(--ok-soft); color: var(--ok); }
 .state.rejected { background: var(--high-soft); color: var(--high); }
+.dtop { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; margin: 0 0 6px; }
+.dtop .facts { margin: 0; flex: 1 1 auto; min-width: 0; }
+.when { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding-top: 3px;
+  font-size: 12.5px; color: var(--ink); font-weight: 600; white-space: nowrap; }
+.when svg { width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.when .ago { color: var(--muted); font-weight: 400; }
+.when .ago::before { content: "· "; }
+.when .newmark { background: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 0 7px; font-size: 11px; margin-right: 2px; }
+@media (max-width: 600px) { .dtop { flex-direction: column-reverse; gap: 4px; } .when { margin-left: 0; } }
+.facts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
+.fact { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; font-size: 12.5px; line-height: 1.3;
+  padding: 3px 10px 3px 7px; border-radius: 999px; border: 1px solid transparent; }
+.fact > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.fact svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.fact.company { background: var(--info-soft); color: var(--info); }
+.fact.recruiter { background: var(--violet-soft); color: var(--violet); }
+.fact.position { background: var(--accent-soft); color: var(--accent); }
+.fact.salary { background: var(--ok-soft); color: var(--ok); font-weight: 600; }
+.fact.location { background: var(--warn-soft); color: var(--warn); }
+.fact.missing { background: transparent; color: var(--muted); border-color: var(--line); border-style: dashed; font-weight: 400; }
+.chipstack { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; flex: none; align-self: flex-start; }
+.calcheck { font-size: 12.5px; color: var(--ok); margin: 6px 0 2px; }
+details.dcard { margin: 0; }
+details.dcard > summary.dhead { list-style: none; display: flex; gap: 10px; align-items: flex-start; color: inherit; font-size: inherit; }
+details.dcard > summary.dhead::-webkit-details-marker { display: none; }
+.dhead .arrow { flex: none; width: 24px; height: 24px; margin-top: 1px; border-radius: 6px; display: grid; place-items: center;
+  font-size: 11px; color: var(--muted); background: var(--bg); transition: transform .15s ease; }
+.dhead:hover .arrow { color: var(--ink); }
+details.dcard[open] > summary .arrow { transform: rotate(90deg); }
+.dhead .dsum { flex: 1; min-width: 0; }
+details.dcard > .dbody { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--line); }
+.dtools { display: flex; gap: 5px; justify-content: flex-end; align-items: center; flex-wrap: nowrap; margin: 10px 0 -8px; }
+.dtools .sorts { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; flex: 1 1 auto; min-width: 0; margin-right: auto; }
+.dtools > .btn { flex: none; white-space: nowrap; align-self: flex-start; }
+.dtools .btn.small { padding: 4px 8px; font-size: 12.5px; }
+.dtools .sorts .meta { font-size: 12.5px; }
+.sortbtn.on { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.sortbtn .dir { color: var(--accent); }
 ul.reasons { margin: 6px 0 8px; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
 details { margin: 6px 0; }
 details > summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
@@ -584,6 +622,36 @@ setInterval(() => {
     step.textContent = s.step; secs.textContent = s.secs;
   }
 }, 250);
+// The five facts shown above every decision item's title, always in this order.
+const FACT_ICON = {
+  company: '<path d="M3 21h18M5 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16M15 9h3a1 1 0 0 1 1 1v11M8 8h4M8 12h4M8 16h4"/>',
+  recruiter: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  position: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>',
+  salary: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9.5v5M18 9.5v5"/>',
+  location: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+};
+const FACTS = [["company", "Company", "Company unknown"], ["recruiter", "From", "Sender unknown"],
+               ["position", "Position", "Position unknown"], ["salary", "Salary", "Salary not stated"],
+               ["location", "Company location", "Location unknown"]];
+function factPills(v) {
+  const f = v.facts || {};
+  return `<div class="facts">${FACTS.map(([k, label, missing]) => {
+    const val = (f[k] || "").trim();
+    const icon = `<svg viewBox="0 0 24 24" aria-hidden="true">${FACT_ICON[k]}</svg>`;
+    return `<span class="fact ${k}${val ? "" : " missing"}" title="${esc(label)}: ${esc(val || missing)}">${icon}<span>${esc(val || missing)}</span></span>`;
+  }).join("")}</div>`;
+}
+
+// When they reached out: the message that created this decision item, in the card's top right corner.
+function contactWhen(v) {
+  const e = v.event || {};
+  const date = e.contacted || e.received || "";
+  const fresh = freshIds.has(v.id) ? '<b class="newmark">new</b>' : "";
+  if (!date) return fresh ? `<span class="when">${fresh}</span>` : "";
+  const tip = `Last contact: ${e.received || date}${e.contacted_ago ? " (" + e.contacted_ago + ")" : ""}. Item created ${v.created_ago || ""}.`;
+  return `<span class="when" title="${esc(tip)}">${fresh}<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>${esc(date)}</span>${e.contacted_ago ? `<span class="ago">${esc(e.contacted_ago)}</span>` : ""}</span>`;
+}
+
 function draftCard(v) {
   const decided = v.status !== "pending";
   const opp = v.opportunity ? `${esc(v.opportunity.company || "")}${v.opportunity.role ? " — " + esc(v.opportunity.role) : ""} · ${esc(v.opportunity.stage)}` : "";
@@ -603,10 +671,17 @@ function draftCard(v) {
     : `${fix}<button class="btn ${calendarDown ? "" : "primary "}small" data-do="approve">${v.actions.length ? "Approve" : "Done"}</button>
        <button class="btn small danger" data-do="reject">Reject</button>
        ${v.actions.length ? `<button class="btn small" data-do="dontask">Don't ask again…</button>` : ""}`;
+  const state = decided ? `<span class="state ${v.status}">${v.status === "rejected" ? "Rejected" : v.status === "edited" ? "Edited & approved" : "Approved"}</span>` : "";
   return `<article class="card ${v.priority === "high" ? "high" : ""} ${decided ? "decided" : ""} ${freshIds.has(v.id) ? "fresh" : ""}" data-id="${v.id}">
-    <div class="card-head"><span class="chip info">${esc(v.channel)}</span>${v.revised ? '<span class="chip violet">✎ revised</span>' : ""}<h3>${esc(v.summary)}</h3><span class="meta">${freshIds.has(v.id) ? "<b>new</b> · " : ""}${esc(v.created_ago)}</span></div>
-    <div class="meta">From ${esc(v.event.sender_name || "")} &lt;${esc(v.event.sender_address || "")}&gt; · ${esc(v.event.received || "")}${opp ? " · " + opp : ""}</div>
+    <details class="dcard" data-dcard="${v.id}" ${openDecisions.has(v.id) ? "open" : ""}>
+    <summary class="dhead" title="Show or hide the details"><span class="arrow" aria-hidden="true">▶</span><div class="dsum">
+      <div class="dtop">${factPills(v)}${contactWhen(v)}</div>
+      <div class="card-head"><span class="chipstack"><span class="chip info">${esc(v.channel)}</span>${v.revised ? '<span class="chip violet">✎ revised</span>' : ""}</span><h3>${esc(v.summary)}</h3>${state}</div>
+      <div class="meta">From ${esc(v.event.sender_name || "")} &lt;${esc(v.event.sender_address || "")}&gt; · ${esc(v.event.received || "")}${opp ? " · " + opp : ""}</div>
+    </div></summary>
+    <div class="dbody">
     ${lock}
+    ${(v.schedule || {}).calendar_checked ? `<div class="calcheck" title="The times this reply offers are checked against every calendar in your Google Calendar on each check (every few minutes) and again right before it is sent. If something is booked over them, the reply is written again with fresh times.">✓ Times checked against your Google Calendar ${esc(v.schedule.calendar_checked)}</div>` : ""}
     <div class="chips">
       <span class="chip" title="Priority score: ${esc((v.priority_why || []).join(", ") || "base")}">priority ${Math.round(v.priority_score || 0)}${(v.priority_why || []).length ? " · " + esc(v.priority_why.join(", ")) : ""}</span>
       <span class="chip ${v.band === "HIGH" ? "ok" : v.band === "LOW" ? "bad" : "warn"}" title="Confidence band">${esc(v.band)} · ${pct(v.confidence)}</span>
@@ -644,6 +719,7 @@ function draftCard(v) {
         <button class="btn small" data-do="rule-redraft">Save &amp; re-draft this</button>
       </div>
     </div>
+    </div></details>
   </article>`;
 }
 function taskRow(t, compact) {
@@ -691,6 +767,19 @@ function proposalCard(p) {
   </article>`;
 }
 const BF = store.get("briefFilters", { q: "", channel: "", category: "", sort: "priority" });
+// Decision panels start collapsed; the ones you open stay open across refreshes.
+const openDecisions = new Set(store.get("openDecisions", []));
+const saveOpenDecisions = () => store.set("openDecisions", [...openDecisions]);
+document.addEventListener("toggle", (ev) => {  // toggle does not bubble: listen in the capture phase
+  const d = ev.target;
+  if (!(d instanceof HTMLDetailsElement) || !d.dataset.dcard) return;
+  const id = +d.dataset.dcard;
+  if (d.open) openDecisions.add(id); else openDecisions.delete(id);
+  saveOpenDecisions();
+}, true);
+function setAllDecisions(open) {
+  document.querySelectorAll("#tab-brief details.dcard").forEach(d => { d.open = open; });
+}
 function briefFilter(items) {
   const q = BF.q.trim().toLowerCase();
   let out = items.filter(v => {
@@ -701,9 +790,54 @@ function briefFilter(items) {
       v.opportunity && v.opportunity.company, ...(v.categories || []), ...v.actions.map(a => a.payload.body || a.payload.text || "")].join(" ").toLowerCase();
     return q.split(/\s+/).every(t => hay.includes(t));
   });
-  const key = { priority: v => -(v.priority_score || 0), newest: v => -(Date.parse(v.created_at) || v.id), oldest: v => (Date.parse(v.created_at) || v.id),
-    confidence: v => -(v.confidence || 0), job: v => -(v.job_advancement || 0) }[BF.sort] || (v => -(v.priority_score || 0));
-  return out.sort((a, b) => key(a) - key(b));
+  const [kind, dir] = sortState();
+  const value = SORTS[kind].value, sign = dir === "asc" ? 1 : -1;
+  return out.sort((a, b) => {  // an item with nothing to sort by (no salary stated) always goes last
+    const x = value(a), y = value(b);
+    if (x === null || y === null) return (x === null) - (y === null) || SORTS.contact.value(b) - SORTS.contact.value(a);
+    return sign * (x - y) || SORTS.contact.value(b) - SORTS.contact.value(a) || b.id - a.id;
+  });
+}
+// The Briefing's sort buttons, in the order they are shown. Each sorts high-to-low (newest first) on the first
+// click and reverses on the next.
+const SORTS = {
+  priority: { label: "Priority", icon: "⚡", value: v => v.priority_score || 0, words: ["highest first", "lowest first"] },
+  contact: { label: "Last contact", icon: "📅", value: v => Date.parse((v.event || {}).received_at) || Date.parse(v.created_at) || 0,
+             words: ["newest first", "oldest first"], help: "the date they last reached out" },
+  created: { label: "Created", icon: "🕒", value: v => Date.parse(v.created_at) || v.id, words: ["newest first", "oldest first"],
+             help: "when Job Sourcer created the decision item" },
+  salary: { label: "Salary", icon: "💵", value: v => salaryPerYear((v.facts || {}).salary), words: ["highest first", "lowest first"] },
+  confidence: { label: "Most confident", icon: "🎯", value: v => v.confidence || 0, words: ["most confident first", "least confident first"],
+                help: "how confident Job Sourcer is in its reply" },
+  job: { label: "Landing the job", icon: "🏆", value: v => v.job_advancement || 0, words: ["best first", "worst first"],
+         help: "how much the reply helps you land the job" },
+};
+function sortState() {  // [kind, "desc" | "asc"]; also reads the values the old sort dropdown saved
+  const old = { priority: "priority_desc", newest: "created_desc", oldest: "created_asc", confidence: "confidence_desc",
+                job: "job_desc", date_desc: "contact_desc", date_asc: "contact_asc" }[BF.sort];
+  const [kind, dir] = String(old || BF.sort || "").split("_");
+  return SORTS[kind] && (dir === "asc" || dir === "desc") ? [kind, dir] : ["priority", "desc"];
+}
+// A stated salary as an approximate yearly amount in USD, only so different offers can be ordered:
+// "4,000 USD net/month" -> 48000, "$140k-160k/year" -> 150000, "45,000 MXN mensual" -> ~30000. null when none.
+const FX_TO_USD = { USD: 1, MXN: 1 / 18, EUR: 1.08, GBP: 1.27, CAD: 0.73, ARS: 1 / 1000, COP: 1 / 4000, BRL: 0.18 };
+function salaryPerYear(text) {
+  const s = String(text || "").replace(/(\d),(?=\d{3}\b)/g, "$1");
+  const nums = [...s.matchAll(/(\d+(?:\.\d+)?)\s*([kK])?/g)].map(m => +m[1] * (m[2] ? 1000 : 1)).filter(n => n > 0);
+  if (!nums.length) return null;
+  const amount = nums.length > 1 ? (Math.min(...nums) + Math.max(...nums)) / 2 : nums[0];
+  const t = s.toLowerCase();
+  const per = /hour|\bhr\b|\/h\b|hora/.test(t) ? 2080 : /month|\bmo\b|mes|mensual/.test(t) ? 12
+    : /year|\byr\b|annual|anual|año|\bpa\b/.test(t) ? 1 : (amount < 20000 ? 12 : 1);
+  const cur = (t.match(/\b(usd|mxn|eur|gbp|cad|ars|cop|brl)\b/) || [])[1];
+  const fx = cur ? FX_TO_USD[cur.toUpperCase()] : (/€/.test(t) ? FX_TO_USD.EUR : /£/.test(t) ? FX_TO_USD.GBP : 1);
+  return amount * per * fx;
+}
+function sortButton(kind) {
+  const s = SORTS[kind], [cur, dir] = sortState(), on = cur === kind ? dir : "";
+  const word = s.words[on === "asc" ? 1 : 0];
+  const tip = `Sort by ${s.help || s.label.toLowerCase()}: ${on ? `now ${word}; click to reverse` : s.words[0]}`;
+  return `<button class="btn small sortbtn${on ? " on" : ""}" data-bsort="${kind}" aria-pressed="${!!on}" title="${esc(tip)}">${s.icon} ${esc(s.label)}${on ? ` <span class="dir">${on === "asc" ? "↑" : "↓"}</span>` : ""}</button>`;
 }
 function section(title, items, render, cls = "") {
   if (!items.length) return "";
@@ -743,10 +877,10 @@ function renderBrief() {
           <input type="search" id="bq" placeholder="Search messages, companies, drafts…" value="${esc(BF.q)}">
           <select id="bch"><option value="">All channels</option>${channels.map(x => `<option ${BF.channel === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
           <select id="bcat"><option value="">All kinds</option>${cats.map(x => `<option value="${esc(x)}" ${BF.category === x ? "selected" : ""}>${esc(label(x))}</option>`).join("")}</select>
-          <select id="bsort">${[["priority", "Sort: priority"], ["newest", "Newest first"], ["oldest", "Oldest first"], ["confidence", "Most confident"], ["job", "Best for landing the job"]].map(([k, l]) => `<option value="${k}" ${BF.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select>
           ${filtered ? `<span class="meta">${high.length + normal.length + handled.length} of ${all.length} shown</span><button class="btn small" id="bclear">Clear</button>` : ""}
         </div>
         ${!B.high_priority.length && !B.needs_decision.length ? `<div class="card"><b>Nothing needs you right now.</b><div class="meta">Job Sourcer keeps watching${B.loop.watching ? " in the background" : ""}; new events appear here by themselves.</div></div>` : ""}
+        ${high.length + normal.length ? `<div class="dtools"><span class="sorts"><span class="meta">Sort by</span>${Object.keys(SORTS).map(sortButton).join("")}</span><button class="btn small" id="dexpand">▼ Expand all</button><button class="btn small" id="dcollapse">▶ Collapse all</button></div>` : ""}
         ${section("⚠️ High priority", high, draftCard, "high")}
         ${section("📬 Needs your decision", normal, draftCard)}
         ${section("✅ Handled automatically", handled, handledCard)}
@@ -762,8 +896,18 @@ function renderBrief() {
       </aside>
     </div>`;
   const keep = (id, k) => { const el = $(id); el.addEventListener(el.tagName === "INPUT" ? "input" : "change", () => { BF[k] = el.value; store.set("briefFilters", BF); renderBrief(); if (k === "q") { const q = $("#bq"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }); };
-  keep("#bq", "q"); keep("#bch", "channel"); keep("#bcat", "category"); keep("#bsort", "sort");
+  keep("#bq", "q"); keep("#bch", "channel"); keep("#bcat", "category");
   const clr = $("#bclear"); if (clr) clr.addEventListener("click", () => { BF.q = ""; BF.channel = ""; BF.category = ""; store.set("briefFilters", BF); renderBrief(); });
+  const ex = $("#dexpand"), co = $("#dcollapse");
+  if (ex) ex.addEventListener("click", () => setAllDecisions(true));
+  if (co) co.addEventListener("click", () => setAllDecisions(false));
+  document.querySelectorAll("#tab-brief [data-bsort]").forEach(b => b.addEventListener("click", () => {
+    const kind = b.dataset.bsort, [cur, dir] = sortState();  // first click: newest / highest first; next reverses
+    BF.sort = cur === kind && dir === "desc" ? `${kind}_asc` : `${kind}_desc`;
+    store.set("briefFilters", BF); renderBrief();
+  }));
+  const live = new Set([...B.high_priority, ...B.needs_decision].map(v => v.id));  // forget panels that are gone
+  if ([...openDecisions].some(id => !live.has(id))) { [...openDecisions].forEach(id => live.has(id) || openDecisions.delete(id)); saveOpenDecisions(); }
   setTimeout(() => freshIds.clear(), 15000);
 }
 function reviewCard() {
@@ -1236,7 +1380,8 @@ async function renderSetup() {
   host.innerHTML = `
     <div class="card"><b>${ready} of ${S.checks.length} ready.</b> <span class="meta">Settings are saved to <span class="mono">${esc(S.paths.config)}</span>; secrets to <span class="mono">${esc(S.paths.env)}</span> (never shown again). Full guide: SETUP.md in the project folder.</span></div>
     ${step(1, "profile", "Your profile (the only non-CV facts drafts may state)", `<div class="grid2">
-        ${field("profile.name", "Name")}${field("profile.email", "Email")}
+        ${field("profile.name", "Name")}${field("profile.email", "Email", "text", "Replies share it when a recruiter needs it; you are never asked for it.")}
+        ${field("profile.phone", "Phone", "text", v["profile.phone_from_whatsapp"] ? `Empty: replies use your linked WhatsApp number, ${esc(v["profile.phone_from_whatsapp"])}.` : "Replies share it when a recruiter needs it.")}
         ${field("profile.timezone", "Time zone (IANA)", "text", tzGuess ? `This computer: <a href="#" data-tz="${esc(tzGuess)}">${esc(tzGuess)}</a>` : "")}
         ${field("profile.headline", "Headline")}
         ${field("profile.target_roles", "Target roles (comma-separated)")}${field("profile.preferred_locations", "Preferred locations (comma-separated)")}
@@ -1247,7 +1392,7 @@ async function renderSetup() {
         ${field("profile.salary_policy", "Salary policy (what drafts say about pay)", "textarea")}
         ${field("profile.salary_expectation_private", "Your salary expectation (private, never sent)", "textarea")}
         ${field("profile.facts", "Other facts drafts may state (comma-separated)", "textarea")}
-      </div><div class="buttons">${save(["profile.name", "profile.email", "profile.timezone", "profile.headline", "profile.target_roles", "profile.preferred_locations", "profile.remote_preference", "profile.work_authorization", "profile.notice_period", "profile.relocation", "profile.linkedin_url", "profile.signature", "profile.salary_policy", "profile.salary_expectation_private", "profile.facts"], "Save profile")}</div>`)}
+      </div><div class="buttons">${save(["profile.name", "profile.email", "profile.phone", "profile.timezone", "profile.headline", "profile.target_roles", "profile.preferred_locations", "profile.remote_preference", "profile.work_authorization", "profile.notice_period", "profile.relocation", "profile.linkedin_url", "profile.signature", "profile.salary_policy", "profile.salary_expectation_private", "profile.facts"], "Save profile")}</div>`)}
     ${step(2, "cv", "Your CV", `<div class="meta">File: <span class="mono">${esc(S.paths.cv)}</span>. Edit it in any text editor; changes apply on the next message. ${test("cv")}</div>`)}
     ${step(3, "llm", "Claude", v["llm.provider"] === "claude-code"
       ? `<div class="meta">Uses your Claude Pro/Max subscription through the official Claude Code program, so no API key is needed and usage counts toward your plan's limits. Opus gives the best drafts; Sonnet stretches your limits further.</div>
