@@ -893,6 +893,10 @@ def whatsapp_link_cmd(folder: Path = typer.Option(None, "--dir", help="Where wha
     wl.patch(folder)  # its QR code stays on this computer
     c = wl.configure(c, folder)
     console.print(f"WhatsApp set to whatsapp-mcp-ts in {folder}.")
+    if wl.linked(folder) and wl.logged_out(folder):
+        old = wl.retire_login(folder)
+        console.print("[yellow]WhatsApp logged this computer out[/yellow] (the linked device was removed or expired). "
+                      f"The old login was moved to {old}. Link it again below.")
     if wl.linked(folder):
         console.print("[green]Already linked to your WhatsApp.[/green] (To link another account, delete "
                       f"{folder / 'auth_info'} and run this again.)")

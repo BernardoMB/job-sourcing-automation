@@ -170,6 +170,21 @@ def test_unlinked_upstream_is_never_started(wa_server, monkeypatch, tmp_path):
         asyncio.run(wa_server.UpstreamWhatsApp().call("list_chats", {}))
 
 
+def test_logged_out_upstream_says_to_link_again(wa_server, monkeypatch, tmp_path):
+    from steward.config import ServerSpec
+
+    folder = tmp_path / "whatsapp-mcp-ts"
+    (folder / "auth_info").mkdir(parents=True)
+    (folder / "auth_info" / "creds.json").write_text("{}", encoding="utf-8")
+    (folder / "wa-logs.txt").write_text(
+        json.dumps({"msg": "Connection opened. WA user: A"}) + "\n"
+        + json.dumps({"msg": "Connection closed: Logged Out. Please delete auth_info and restart."}) + "\n",
+        encoding="utf-8")
+    monkeypatch.setattr(wa_server.wa_cfg, "upstream", ServerSpec(command="node", args=[str(folder / "src" / "main.ts")]))
+    with pytest.raises(RuntimeError, match="logged this computer out.*whatsapp-link"):
+        asyncio.run(wa_server.UpstreamWhatsApp().call("list_chats", {}))
+
+
 def test_link_helpers_keep_the_qr_code_local(workspace, tmp_path):
     from steward import setup as setup_mod
     from steward import whatsapp_link as wl
@@ -182,7 +197,7 @@ def test_link_helpers_keep_the_qr_code_local(workspace, tmp_path):
     (folder / "src" / "whatsapp.ts").write_text(f"if (qr) {{\n  {wl._QR_LINE}\n}}\n", encoding="utf-8")
     (folder / "src" / "database.ts").write_bytes(  # CRLF, as git checks it out on Windows
         b"last_message_time:\r\n  x instanceof Date\r\n    ? x\r\n" + wl._TIME_LINE.replace("\n", "\r\n").encode()
-        + b"            ? null\r\n")
+        + b"            ? null\r\n" + wl._UPSERT_LINE.replace("\n", "\r\n").encode())
     (folder / "data").mkdir()
     db = sqlite3.connect(folder / "data" / "whatsapp.db")  # the upstream's schema, with its "undefined" times
     db.executescript("CREATE TABLE chats (jid TEXT PRIMARY KEY, name TEXT, last_message_time TEXT);"
@@ -196,11 +211,20 @@ def test_link_helpers_keep_the_qr_code_local(workspace, tmp_path):
     wl.patch(folder)
     wl.patch(folder)  # idempotent
     assert wl.patched(folder) and "quickchart" not in (folder / "src" / "whatsapp.ts").read_text(encoding="utf-8")
-    assert "== null // Job Sourcer patch" in (folder / "src" / "database.ts").read_text(encoding="utf-8")
+    patched_db = (folder / "src" / "database.ts").read_text(encoding="utf-8")
+    assert "== null // Job Sourcer patch" in patched_db and "never back in time" in patched_db
     db = sqlite3.connect(folder / "data" / "whatsapp.db")
     times = dict(db.execute("SELECT jid, last_message_time FROM chats"))
-    db.close()
     assert times == {"a@lid": "2026-10-26T10:00:00.000Z", "b@lid": None, "c@s.whatsapp.net": "2026-10-25T10:00:00.000Z"}
+    # The patched upsert, as the upstream runs it: an older chat time (history sync) never moves a chat back.
+    upsert = ("INSERT INTO chats (jid, name, last_message_time) VALUES (?, NULL, ?) ON CONFLICT(jid) DO UPDATE SET "
+              + wl._UPSERT_FIXED.split("--")[0].strip())
+    db.execute(upsert, ("a@lid", "2026-11-05T00:00:00.000Z"))
+    db.execute(upsert, ("c@s.whatsapp.net", "2026-10-01T00:00:00.000Z"))
+    db.execute(upsert, ("b@lid", None))
+    times = dict(db.execute("SELECT jid, last_message_time FROM chats"))
+    db.close()
+    assert times == {"a@lid": "2026-11-05T00:00:00.000Z", "b@lid": None, "c@s.whatsapp.net": "2026-10-25T10:00:00.000Z"}
 
     cfg = wl.configure(load_config(workspace), folder)
     assert cfg.whatsapp.backend == "upstream" and wl.folder_of(cfg) == folder.resolve()
@@ -216,3 +240,13 @@ def test_link_helpers_keep_the_qr_code_local(workspace, tmp_path):
     entries = wl._new_entries(log, 0)
     assert [e.get("qrCodeData") for e in entries] == ["2@abc", None] and "opened" in entries[1]["msg"]
     assert wl._new_entries(log, entries[-1]["_offset"]) == []  # the half-written line waits
+
+    assert not wl.logged_out(folder)
+    with open(log, "a", encoding="utf-8") as f:
+        f.write("\n" + json.dumps({"msg": "Connection closed: Logged Out. Please delete auth_info and restart."}) + "\n")
+    assert wl.logged_out(folder)
+    old = wl.retire_login(folder)
+    assert not wl.linked(folder) and (old / "creds.json").exists()  # moved aside, not deleted
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"msg": "Connection opened. WA user: A"}) + "\n")
+    assert not wl.logged_out(folder)  # linked again

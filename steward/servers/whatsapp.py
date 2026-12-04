@@ -127,6 +127,20 @@ class UpstreamWhatsApp:
             raise RuntimeError("WhatsApp is not linked yet: run `steward whatsapp-link` once and scan the QR code "
                                "with WhatsApp (Settings > Linked devices). Until then the upstream would ask for a "
                                "new QR code on every check.")
+        if self._logged_out():
+            raise self._logged_out_error()
+
+    def _logged_out(self) -> bool:
+        from steward.whatsapp_link import logged_out
+
+        auth = self._auth_dir()
+        return auth is not None and logged_out(auth.parent)
+
+    @staticmethod
+    def _logged_out_error() -> RuntimeError:
+        return RuntimeError("WhatsApp logged this computer out (the linked device was removed on your phone or "
+                            "expired). Run `steward whatsapp-link` in a terminal and scan the new QR code with "
+                            "WhatsApp (Settings > Linked devices).")
 
     def _auth_dir(self) -> Path | None:
         """whatsapp-mcp-ts keeps its login in auth_info next to src/main.ts."""
@@ -180,6 +194,8 @@ class UpstreamWhatsApp:
                         except Exception as exc:  # noqa: BLE001 - handed back to the caller
                             done.set_exception(exc)
         except Exception as exc:  # noqa: BLE001
+            if not self.spec.url and self._logged_out():
+                exc = self._logged_out_error()  # the upstream quit because WhatsApp logged it out
             if not self._ready.done():
                 self._ready.set_exception(exc)
             self._requests = None  # the next call starts over
