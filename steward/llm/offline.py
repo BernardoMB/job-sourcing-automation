@@ -358,6 +358,9 @@ class OfflineLLM:
             lines.extend(f"- {s['label']}" for s in slots)
         elif kind == "invite_accept":
             lines.append("I've accepted the invite - looking forward to it.")
+        elif kind == "invite_added":
+            lines.append(f"Thank you for setting this up - {sched.get('accepted_label', 'that time')} works, "
+                         "see you then.")
         if kind == "none" and "rejection" not in cats and "offer" not in cats and not cls.get("candidate_tasks") \
                 and not checking_in:
             lines.append("I'd love to set up a quick call to learn more. What times work for you this week?")

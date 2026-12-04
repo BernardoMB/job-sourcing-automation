@@ -185,3 +185,34 @@ def test_an_open_window_keeps_working_after_a_restart(workspace):
     assert tokens[0] == tokens[1] and len(tokens[0]) >= 24
     page = (load_config(workspace).data_path / "dashboard_token").read_text(encoding="utf-8")
     assert page == tokens[0]
+
+
+def test_the_companys_own_meeting_is_never_a_conflict(steward):
+    """A recruiter moves the interview and then writes "you have it for tomorrow at 1:00": that slot holds their own
+    meeting, so the reply thanks them; it never says you are busy then or offers other times."""
+    from datetime import timedelta
+
+    from steward.agents import drafter, scheduler
+    from steward.mcp_hub import MCPHub
+    from steward.timeutil import to_iso, utcnow
+
+    start = (utcnow() + timedelta(days=2)).replace(hour=19, minute=0, second=0, microsecond=0)
+    when = {"start": to_iso(start), "end": to_iso(start + timedelta(minutes=30))}
+    cal_path = steward.cfg.sandbox_path / "calendar.json"
+    cal = json.loads(cal_path.read_text(encoding="utf-8"))
+    cal["events"].append({"id": "vogara-1", "title": "Entrevista Vogara Nova - Senior Azure Data Migration Engineer",
+                          "start": when["start"], "end": to_iso(start + timedelta(hours=1)),
+                          "organizer": {"email": "adele@crhit.example", "name": ""}, "attendees": []})
+    cal_path.write_text(json.dumps(cal), encoding="utf-8")
+    event = {"source": "whatsapp", "sender_address": "whatsapp:241004036776162@lid", "raw": {}}
+
+    async def plan(company: str) -> dict:
+        async with MCPHub(steward.cfg) as hub:
+            cls = {"company": company, "categories": ["interview_request"], "questions": [], "proposed_times": [when]}
+            return await scheduler.plan(steward.ctx(hub), event, cls)
+
+    sched = run(plan("Vogaranova"))
+    assert sched["kind"] == "invite_added" and not sched["slots"] and not sched["booking"]
+    assert "Never say the candidate is busy" in drafter.schedule_block(sched)["meaning"]
+    # Another company's meeting in that slot is still a real conflict.
+    assert run(plan("Northwind"))["kind"] == "conflict_counter"

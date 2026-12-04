@@ -6,6 +6,7 @@ right before anything is booked.
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import timedelta
 from typing import Any
 
@@ -14,6 +15,8 @@ from steward.mcp_hub import MCPToolError
 from steward.timeutil import fmt_range, parse_iso, to_iso, utcnow
 
 SCHEDULING_CATEGORIES = {"availability_request", "interview_request"}
+FREE_MAIL = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com",
+             "me.com", "proton.me", "protonmail.com", "aol.com"}
 
 
 def unreadable(exc: Exception) -> dict[str, Any]:
@@ -41,6 +44,38 @@ async def slots_between(ctx: AgentContext, start, end, duration: int) -> list[di
         "max_slots": ctx.cfg.scheduling.max_slots,
     })
     return [{**s, "label": label(ctx, s["start"], s["end"])} for s in res.get("slots", [])]
+
+
+def plain(text: str) -> str:
+    """Lowercase letters and digits only, accents dropped: "Acme Labs" and "Acmelabs" read the same."""
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text or "").lower() if ch.isalnum())
+
+
+def conversation_keys(ctx: AgentContext, event: dict[str, Any], cls: dict[str, Any]) -> set[str]:
+    """What names the company this conversation is with: its name, the recruiter's address, their company domain."""
+    opp = ctx.db.query_one("SELECT o.company, o.recruiter_email FROM opportunities o JOIN events e "
+                           "ON e.opportunity_id = o.id WHERE e.id = ?", (event.get("id"),)) or {}
+    emails = {a.lower() for a in (event.get("sender_address", ""), opp.get("recruiter_email") or "") if "@" in a}
+    domains = {a.split("@", 1)[1] for a in emails} - FREE_MAIL
+    keys = {plain(k) for k in (cls.get("company"), opp.get("company"), *emails, *domains) if k}
+    return {k for k in keys if len(k) >= 3}
+
+
+async def own_meetings(ctx: AgentContext, event: dict[str, Any], cls: dict[str, Any], start: str, end: str,
+                       conflicts: list[dict[str, Any]]) -> set[str]:
+    """The conflicts that are this company's own meeting (the one they booked or just moved there), not a clash."""
+    keys = conversation_keys(ctx, event, cls) if conflicts else set()
+    if not keys:
+        return set()
+    ids = {c.get("id") for c in conflicts}
+    res = await ctx.hub.call("calendar", "list_events", {"start": start, "end": end})
+    mine = set()
+    for e in res.get("events", []):
+        people = [e.get("organizer") or {}, *e.get("attendees", [])]
+        text = plain(" ".join([e.get("title", ""), *(f"{p.get('name', '')} {p.get('email', '')}" for p in people)]))
+        if e.get("id") in ids and any(k in text for k in keys):
+            mine.add(e["id"])
+    return mine
 
 
 def replies_by_email(event: dict[str, Any]) -> bool:
@@ -85,6 +120,8 @@ async def _plan(ctx: AgentContext, event: dict[str, Any], cls: dict[str, Any]) -
             check = await ctx.hub.call("calendar", "check_availability", {
                 "start": raw["start"], "end": raw["end"], "buffer_minutes": 0})
             others = [c for c in check.get("conflicts", []) if c.get("id") != raw.get("id")]
+            mine = await own_meetings(ctx, event, cls, raw["start"], raw["end"], others)
+            others = [c for c in others if c.get("id") not in mine]
             result["checks"].append({"start": raw["start"], "end": raw["end"], "free": not others,
                                      "label": label(ctx, raw["start"], raw["end"]), "conflicts": others,
                                      "problems": check.get("problems", [])})
@@ -105,6 +142,8 @@ async def _plan(ctx: AgentContext, event: dict[str, Any], cls: dict[str, Any]) -
         check = await ctx.hub.call("calendar", "check_availability", {
             "start": start, "end": end, "buffer_minutes": 0})
         others = [c for c in check.get("conflicts", []) if c.get("id") != raw.get("id")]
+        mine = await own_meetings(ctx, event, cls, start, end, others)
+        others = [c for c in others if c.get("id") not in mine]
         result["checks"].append({"start": start, "end": end, "label": label(ctx, start, end),
                                  "free": not others, "conflicts": others, "problems": check.get("problems", [])})
         if not others:
@@ -125,6 +164,13 @@ async def _plan(ctx: AgentContext, event: dict[str, Any], cls: dict[str, Any]) -
         for t in proposed:
             check = await ctx.hub.call("calendar", "check_availability", {
                 "start": t["start"], "end": t["end"], "buffer_minutes": sch.buffer_minutes})
+            if await own_meetings(ctx, event, cls, t["start"], t["end"], check.get("conflicts", [])):
+                # Their meeting is already there (they booked or moved it): nothing to check, book, or decline.
+                result["kind"] = "invite_added"
+                result["accepted_label"] = label(ctx, t["start"], t["end"])
+                result["checks"] = [{**t, "label": result["accepted_label"], "free": True, "conflicts": [],
+                                     "problems": [], "ok": True, "already_booked": True}]
+                return result
             s = parse_iso(t["start"])
             problems = list(check.get("problems", []))
             if s and s < now + timedelta(hours=sch.min_notice_hours):

@@ -154,8 +154,15 @@ class Steward:
                 summary["reprioritized"] = await self.reprioritize(hub)
             except (MCPToolError, OSError) as exc:
                 summary["errors"].append(f"reprioritize: {exc}")
+            last_draft = self.db.scalar("SELECT COALESCE(MAX(id), 0) FROM drafts") or 0
             processed, auto = await self.process_pending(hub, summary["errors"])
             summary["processed"], summary["auto_executed"] = processed, auto
+            # A message read late (or a second one about the same position) may already be dealt with: you may
+            # have answered it yourself before it was drafted, on any channel.
+            if self.db.scalar("SELECT 1 FROM drafts WHERE id > ? AND status = 'pending' LIMIT 1", (last_draft,)):
+                summary["reconciled"] += await reconcile.run(self, hub, checked, summary["errors"], fresh=True)
+            else:
+                summary["reconciled"] += reconcile.overtaken(self)
             job_chats = self.db.scalar("SELECT COUNT(*) FROM events WHERE id > ? AND source = 'whatsapp' AND "
                                        "status NOT IN ('ignored', 'new')", (last_event,)) or 0
             if job_chats and not summary["new_events"]:

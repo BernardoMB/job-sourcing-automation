@@ -220,3 +220,75 @@ def test_toolkit_queue_is_followed_and_reexecuted(workspace, tmp_path, monkeypat
     done = s.db.get_draft(draft["id"])
     assert done["status"] == "executed" and done["status_reason"] == "Sent by the LinkedIn toolkit."
     s.db.close()
+
+
+def test_items_the_position_moved_past_leave_the_briefing(steward):
+    """Handled elsewhere: once they write again, you write to them on any channel, or the position closes,
+    the item waiting for you is closed, whichever channel it came in on."""
+    from steward import reconcile
+    from steward.db import dumps
+    from steward.timeutil import now_iso
+
+    run(steward.cycle(force=True))
+    pending = steward.db.query("SELECT * FROM drafts WHERE status = 'pending' AND opportunity_id IS NOT NULL "
+                               "ORDER BY id")
+    newer, closed = pending[0], next(d for d in pending if d["opportunity_id"] != pending[0]["opportunity_id"])
+    steward.db.insert("events", {"source": "email", "external_id": "later-news", "thread_key": "<other-thread>",
+                                 "received_at": now_iso(), "created_at": now_iso(), "status": "info", "raw_json": dumps({}),
+                                 "opportunity_id": newer["opportunity_id"]})
+    steward.db.update("opportunities", closed["opportunity_id"], {"stage": "withdrawn"})
+    assert reconcile.overtaken(steward) >= 2
+    assert "wrote again since" in steward.db.get_draft(newer["id"])["status_reason"]
+    assert "position is closed" in steward.db.get_draft(closed["id"])["status_reason"]
+    assert reconcile.overtaken(steward) == 0
+
+
+def test_items_you_handled_yourself_elsewhere_leave_the_briefing(steward):
+    """You answered a position yourself somewhere other than the item's own thread: in another conversation about
+    the same position, or by email to its recruiter (new subject). The item leaves the briefing; nothing is sent."""
+    run(steward.cycle(force=True))
+    li = steward.db.query_one("SELECT * FROM drafts WHERE channel = 'linkedin' AND status = 'pending' AND "
+                              "opportunity_id IS NOT NULL ORDER BY id")
+    mail = steward.db.query_one("SELECT d.* FROM drafts d JOIN opportunities o ON o.id = d.opportunity_id WHERE "
+                                "d.channel = 'email' AND d.status = 'pending' AND ifnull(o.recruiter_email, '') != '' "
+                                "AND d.opportunity_id != ? ORDER BY d.id", (li["opportunity_id"],))
+    assert li and mail
+
+    # LinkedIn: a second conversation about the same position, where you wrote after their message.
+    data = sandbox_json(steward, "linkedin.json")
+    own = next(c for c in data["conversations"] if c["id"] == steward.db.get_event(li["event_id"])["thread_key"])
+    data["conversations"].append({**own, "id": "conv-other-thread", "messages": [
+        {"id": "m-mine-elsewhere", "from": "me", "text": "Answered you over here instead.", "sent_at": now_iso()}]})
+    _write(steward, "linkedin.json", data)
+    steward.db.execute("INSERT OR IGNORE INTO opportunity_threads (source, thread_key, opportunity_id) VALUES "
+                       "('linkedin', 'conv-other-thread', ?)", (li["opportunity_id"],))
+    # Email: a new message (new subject, no thread headers) to that position's recruiter.
+    recruiter = steward.db.get_opportunity(mail["opportunity_id"])["recruiter_email"]
+    box = sandbox_json(steward, "mailbox.json")
+    box["sent_by_me"] = [{"uid": 1, "message_id": "<fresh-subject@example.test>", "to": [recruiter],
+                          "subject": "Quick question", "date": now_iso(), "in_reply_to": "", "references": []}]
+    _write(steward, "mailbox.json", box)
+
+    run(steward.cycle(force=True))
+    li_now, mail_now = steward.db.get_draft(li["id"]), steward.db.get_draft(mail["id"])
+    assert li_now["status"] == "superseded", li_now["status_reason"]
+    assert "another conversation about the same position" in li_now["status_reason"]
+    assert mail_now["status"] == "superseded" and mail_now["status_reason"].startswith("You already replied by email")
+    assert sandbox_json(steward, "linkedin.json")["sent"] == [] and sandbox_json(steward, "outbox.json")["sent"] == []
+    waiting = {v["id"] for v in briefing.build(steward.cfg, steward.db)["needs_decision"] +
+               briefing.build(steward.cfg, steward.db)["high_priority"]}
+    assert li["id"] not in waiting and mail["id"] not in waiting
+
+
+def test_a_chat_item_answered_by_email_leaves_the_briefing(steward):
+    run(steward.cycle(force=True))
+    li = steward.db.query_one("SELECT * FROM drafts WHERE channel = 'linkedin' AND status = 'pending' AND "
+                              "opportunity_id IS NOT NULL ORDER BY id")
+    steward.db.update("opportunities", li["opportunity_id"], {"recruiter_email": "recruiter@li-company.test"})
+    box = sandbox_json(steward, "mailbox.json")
+    box["sent_by_me"] = [{"uid": 1, "message_id": "<by-mail@example.test>", "to": ["recruiter@li-company.test"],
+                          "subject": "Following up", "date": now_iso(), "in_reply_to": "", "references": []}]
+    _write(steward, "mailbox.json", box)
+    run(steward.cycle(force=True))
+    now = steward.db.get_draft(li["id"])
+    assert now["status"] == "superseded" and now["status_reason"].startswith("You already answered this yourself by email")

@@ -6,12 +6,20 @@ of each source that was just checked are compared with what really happened:
 
 - LinkedIn and WhatsApp: the conversation shows a message from you after theirs.
   If it is the reply Job Sourcer drafted, the item is done; otherwise you answered
-  yourself and the item is closed (nothing is sent).
+  yourself and the item is closed (nothing is sent). A message you wrote yourself in
+  any other conversation about the same position closes it too.
 - Email: your Sent folder has a reply to that thread (or to that person, same
-  subject) that Job Sourcer did not send: closed.
+  subject), to any other email thread of the same position, or any mail to that
+  position's recruiter, that Job Sourcer did not send: closed. This covers items that
+  came in on LinkedIn or WhatsApp as well.
+- Items drafted in this cycle (a message read late) are checked right away, on every
+  connected source, whether or not it was due.
 - Calendar: you already answered the invitation: closed.
 - Replies handed to the linkedin-toolkit are synced with its queue: sent, failed
   (with its reason), or rejected.
+- Any source, every check: an item waiting for you is closed once its position has
+  moved past it: the position is closed, the meeting it is about is over, they wrote
+  again since, or you have written to them since (on any channel).
 
 Every closed item says why (Queue and Logs tabs) and goes to the ledger.
 """
@@ -25,9 +33,10 @@ from typing import Any
 from steward import activity, pipeline
 from steward.db import loads
 from steward.mcp_hub import ExecutorCapability, MCPHub, MCPToolError
+from steward.taxonomy import CLOSED_STAGES, STAGES
 from steward.timeutil import fmt_local, now_iso, parse_iso, to_iso, utcnow
 
-OPEN = ("pending", "approved", "edited", "queued", "deferred", "failed")
+OPEN = ("pending", "approved", "edited", "rejected", "queued", "deferred", "failed")
 CHANNEL_NAMES = {"email": "email", "linkedin": "LinkedIn", "whatsapp": "WhatsApp"}
 
 
@@ -147,32 +156,60 @@ async def whatsapp(st, hub: MCPHub) -> int:
     return await _chat(st, hub, "whatsapp", "WhatsApp")
 
 
+def _position_threads(st, opportunity_id: int | None, source: str) -> list[str]:
+    """Every conversation (or email thread) of this position on one channel."""
+    if not opportunity_id:
+        return []
+    return [r["thread_key"] for r in st.db.query(
+        "SELECT thread_key FROM opportunity_threads WHERE opportunity_id = ? AND source = ?", (opportunity_id, source))]
+
+
+def _ours_in(st, conv: str) -> list[str]:
+    """What Job Sourcer itself sent in a conversation (so it is never mistaken for a reply you wrote yourself)."""
+    return [r["body"] or "" for r in st.db.query("SELECT body FROM outbound WHERE thread_key = ? AND draft_id IS NOT "
+                                                 "NULL", (conv,))]
+
+
 async def _chat(st, hub: MCPHub, channel: str, label: str) -> int:
+    """Close the items you already answered yourself in this chat app.
+
+    An item is answered once you wrote after their message in its own conversation, or in any other
+    conversation of the same position on this channel (whichever channel the item itself came in on)."""
     action_type = f"send_{channel}"
     waiting = {x["draft_id"] for x in handed_off(st)} if channel == "linkedin" else set()
-    drafts = [d for d in st.db.query(f"SELECT * FROM drafts WHERE channel = ? AND (status IN {OPEN} OR "
+    drafts = [d for d in st.db.query(f"SELECT * FROM drafts WHERE (channel = ? AND (status IN {OPEN} OR "
                                      "(status = 'executed' AND id IN (SELECT draft_id FROM executions WHERE "
-                                     "status = 'handed_off')))", (channel,))]
-    by_conv: dict[str, list[dict[str, Any]]] = {}
+                                     "status = 'handed_off')))) OR (status IN {OPEN} AND opportunity_id IN "
+                                     "(SELECT opportunity_id FROM opportunity_threads WHERE source = ?))".format(OPEN=OPEN),
+                                     (channel, channel))]
+    plan: list[tuple[dict[str, Any], dict[str, Any], str | None, list[str]]] = []  # draft, event, own, others
     for d in drafts:
         event = st.db.get_event(d["event_id"]) or {}
-        send = next((a for a in _actions(d) if a["type"] == action_type), None)
-        conv = (send or {}).get("payload", {}).get("conversation_id") or event.get("thread_key")
-        if conv:
-            by_conv.setdefault(conv, []).append(d)
+        own = None
+        if d["channel"] == channel:
+            send = next((a for a in _actions(d) if a["type"] == action_type), None)
+            own = (send or {}).get("payload", {}).get("conversation_id") or event.get("thread_key") or None
+        others = ([c for c in _position_threads(st, d["opportunity_id"], channel) if c != own]
+                  if d["status"] in OPEN else [])  # sent-but-unconfirmed replies only look at their own conversation
+        if own or others:
+            plan.append((d, event, own, others))
+    fetched: dict[str, dict[str, Any] | None] = {}
+
+    async def conversation(conv: str) -> dict[str, Any] | None:
+        if conv not in fetched:
+            try:
+                fetched[conv] = await hub.call(channel, "get_conversation", {"conversation_id": conv, "limit": 20})
+            except MCPToolError:
+                fetched[conv] = None
+        return fetched[conv]
+
     closed = 0
-    for conv, ds in by_conv.items():
-        try:
-            res = await hub.call(channel, "get_conversation", {"conversation_id": conv, "limit": 20})
-        except MCPToolError:
-            continue
-        msgs = res.get("messages", [])
-        for d in ds:
-            event = st.db.get_event(d["event_id"]) or {}
-            since = parse_iso(event.get("received_at")) or utcnow()
-            mine = [m for m in msgs if m.get("from") == "me" and (parse_iso(m.get("sent_at")) or since) > since]
-            if not mine:
-                continue
+    for d, event, own, others in plan:
+        since = parse_iso(event.get("received_at")) or utcnow()
+        res = await conversation(own) if own else None
+        mine = [m for m in (res or {}).get("messages", [])
+                if m.get("from") == "me" and (parse_iso(m.get("sent_at")) or since) > since]
+        if mine:
             send = next((a for a in _actions(d) if a["type"] == action_type), None)
             ours = (send or {}).get("payload", {}).get("text", "")
             last = mine[-1]
@@ -181,8 +218,8 @@ async def _chat(st, hub: MCPHub, channel: str, label: str) -> int:
                 if d["status"] != "executed" or d["id"] in waiting:
                     _mark_sent(st, d, f"Sent: it is in the {label} conversation ({when}).", action_type)
                     if not st.db.query_one("SELECT 1 FROM outbound WHERE draft_id = ?", (d["id"],)):
-                        _record_manual(st, d, channel, conv, event.get("sender_name", ""), "", ours,
-                                       f"{channel}:{conv}:{last.get('id', '')}", last.get("sent_at") or now_iso())
+                        _record_manual(st, d, channel, own, event.get("sender_name", ""), "", ours,
+                                       f"{channel}:{own}:{last.get('id', '')}", last.get("sent_at") or now_iso())
                     closed += 1
                 continue
             reason = f"You already replied on {label} ({when}), so this is no longer needed. Nothing was sent."
@@ -191,16 +228,41 @@ async def _chat(st, hub: MCPHub, channel: str, label: str) -> int:
                 if qid and await toolkit_decide(hub, qid, approve=False):
                     reason += " Also reject it in the LinkedIn toolkit popup, or it may still be sent."
             close(st, d, reason)
-            _record_manual(st, d, channel, conv, event.get("sender_name", ""), "", last.get("text", ""),
+            _record_manual(st, d, channel, own, event.get("sender_name", ""), "", last.get("text", ""),
+                           f"{channel}:{own}:{last.get('id', '')}", last.get("sent_at") or now_iso())
+            closed += 1
+            continue
+        # Another conversation of the same position: only what you wrote there yourself counts (what Job Sourcer
+        # sent is already known, and overtaken() closes the items it moved past).
+        for conv in others:
+            other = await conversation(conv)
+            if not other:
+                continue
+            sent = _ours_in(st, conv)
+            mine = [m for m in other.get("messages", []) if m.get("from") == "me"
+                    and (parse_iso(m.get("sent_at")) or since) > since
+                    and not any(_same_text(m.get("text", ""), s) for s in sent)]
+            if not mine:
+                continue
+            last = mine[-1]
+            when = fmt_local(last.get("sent_at"), st.cfg.profile.timezone)
+            close(st, d, f"You already answered this yourself on {label}, in another conversation about the same "
+                         f"position ({when}), so this is no longer needed. Nothing was sent.")
+            _record_manual(st, d, channel, conv, other.get("participant_name", ""), "", last.get("text", ""),
                            f"{channel}:{conv}:{last.get('id', '')}", last.get("sent_at") or now_iso())
             closed += 1
+            break
     return closed
 
 
 async def email(st, hub: MCPHub) -> int:
-    """Close email items you already answered from your own mailbox."""
+    """Close the items you already answered from your own mailbox: a reply in the item's thread (or to them with the
+    same subject), in any other email thread of the same position, or any mail to that position's recruiter. Items
+    that came in on LinkedIn or WhatsApp count too: answering them by email is answering them."""
     drafts = st.db.query(f"SELECT d.*, e.received_at AS ev_at FROM drafts d JOIN events e ON e.id = d.event_id "
-                         f"WHERE d.channel = 'email' AND d.status IN {OPEN}")
+                         f"WHERE d.status IN {OPEN} AND (d.channel = 'email' OR d.opportunity_id IN (SELECT "
+                         f"opportunity_id FROM opportunity_threads WHERE source = 'email') OR d.opportunity_id IN "
+                         f"(SELECT id FROM opportunities WHERE ifnull(recruiter_email, '') != ''))")
     if not drafts:
         return 0
     oldest = min(parse_iso(d["ev_at"]) or utcnow() for d in drafts)
@@ -220,21 +282,29 @@ async def email(st, hub: MCPHub) -> int:
     for d in drafts:
         event = st.db.get_event(d["event_id"]) or {}
         raw = loads(event.get("raw_json"), {}) or {}
-        ids = {raw.get("message_id", "")} | {r["message_id"] for r in st.db.query(
-            "SELECT message_id FROM message_ids WHERE thread_key = ?", (event.get("thread_key") or "-",))}
+        own = event.get("source") == "email" or d["channel"] == "email"
+        threads = ([event.get("thread_key")] if own and event.get("thread_key") else []) +             _position_threads(st, d["opportunity_id"], "email")
+        ids = ({raw.get("message_id", "")} if own else set()) | set(threads) | {r["message_id"] for t in threads
+                                                                                for r in st.db.query(
+            "SELECT message_id FROM message_ids WHERE thread_key = ?", (t,))}
         ids.discard("")
         since = (parse_iso(event.get("received_at")) or utcnow()) - timedelta(minutes=1)
-        sender, subject = (event.get("sender_address") or "").lower(), _subject(event.get("subject", ""))
+        sender = (event.get("sender_address") or "").lower() if own else ""
+        subject = _subject(event.get("subject", "")) if own else ""
+        opp = st.db.get_opportunity(d["opportunity_id"]) if d["opportunity_id"] else None
+        recruiter = ((opp or {}).get("recruiter_email") or "").lower()
         hit = next((s for s in cache["items"]
                     if s.get("message_id") not in ours and (parse_iso(s.get("date")) or since) >= since
                     and (s.get("in_reply_to") in ids or ids & set(s.get("references") or [])
-                         or (sender and sender in s.get("to", []) and subject and _subject(s.get("subject")) == subject))),
+                         or (sender and sender in s.get("to", []) and subject and _subject(s.get("subject")) == subject)
+                         or ("@" in recruiter and recruiter in s.get("to", [])))),
                    None)
         if not hit:
             continue
         when = fmt_local(hit.get("date"), st.cfg.profile.timezone)
-        close(st, d, f"You already replied by email ({when}), so this is no longer needed. Nothing was sent.")
-        _record_manual(st, d, "email", event.get("thread_key") or "", ", ".join(hit.get("to", [])),
+        close(st, d, f"You already replied by email ({when}), so this is no longer needed. Nothing was sent." if own
+              else f"You already answered this yourself by email ({when}), so this is no longer needed. Nothing was sent.")
+        _record_manual(st, d, "email", (threads or [""])[0], ", ".join(hit.get("to", [])),
                        hit.get("subject", ""), "", hit.get("message_id", ""), hit.get("date") or now_iso())
         closed += 1
     return closed
@@ -256,14 +326,62 @@ async def calendar(st, hub: MCPHub) -> int:
     return closed
 
 
-async def run(st, hub: MCPHub, checked: dict[str, str], errors: list[str]) -> int:
-    """Reconcile the sources checked in this cycle. Returns how many items changed."""
+def overtaken(st) -> int:
+    """Close the items waiting for you that the position has already moved past, whichever channel it moved on."""
+    closed = 0
+    now = utcnow()
+    for d in st.db.query("SELECT d.*, e.received_at AS ev_at, e.source AS ev_source, e.raw_json AS ev_raw, "
+                         "e.classification_json AS ev_cls FROM drafts d JOIN events e ON e.id = d.event_id "
+                         "WHERE d.status = 'pending' AND d.opportunity_id IS NOT NULL"):
+        opp = st.db.get_opportunity(d["opportunity_id"]) or {}
+        raw, cls = loads(d["ev_raw"], {}) or {}, loads(d["ev_cls"], {}) or {}
+        tz = st.cfg.profile.timezone
+        reason = ""
+        if opp.get("stage") in CLOSED_STAGES and not (cls.get("stage_signal") == "rejection"
+                                                      or "rejection" in (cls.get("categories") or [])):
+            # (The news that closed it, such as a rejection, is still yours to answer or dismiss.)
+            reason = f"The position is closed ({STAGES.get(opp['stage'], opp['stage'])}), so this needs nothing from you."
+        elif raw.get("kind") == "meeting_change" and (parse_iso(raw.get("start")) or now) < now:
+            reason = "That meeting's time has already passed, so this needs nothing from you."
+        if not reason:
+            newer = st.db.query_one(
+                "SELECT received_at, source FROM events WHERE opportunity_id = ? AND id != ? AND received_at > ? "
+                "AND source != 'steward' AND status NOT IN ('new', 'ignored', 'error') ORDER BY received_at DESC "
+                "LIMIT 1", (d["opportunity_id"], d["event_id"], d["ev_at"]))
+            if newer:
+                reason = (f"{opp.get('company') or 'They'} wrote again since "
+                          f"({CHANNEL_NAMES.get(newer['source'], newer['source'])}, "
+                          f"{fmt_local(newer['received_at'], tz)}); the newer message is what counts.")
+        if not reason:
+            sent = st.db.query_one(
+                "SELECT o.sent_at, o.channel FROM outbound o JOIN opportunity_threads t ON t.thread_key = o.thread_key "
+                "WHERE t.opportunity_id = ? AND o.sent_at > ? AND ifnull(o.draft_id, 0) != ? ORDER BY o.sent_at DESC "
+                "LIMIT 1", (d["opportunity_id"], d["ev_at"], d["id"]))
+            if sent:
+                reason = (f"You already wrote to {opp.get('company') or 'them'} since "
+                          f"({CHANNEL_NAMES.get(sent['channel'], sent['channel'])}, {fmt_local(sent['sent_at'], tz)}), "
+                          "so this is no longer needed. Nothing was sent.")
+        if reason:
+            close(st, d, reason)
+            closed += 1
+    return closed
+
+
+async def run(st, hub: MCPHub, checked: dict[str, str], errors: list[str], fresh: bool = False) -> int:
+    """Reconcile the sources checked in this cycle. Returns how many items changed.
+
+    fresh: items were just drafted in this cycle (a message read late may already be answered), so every
+    connected source is looked at, due or not."""
     def was_checked(source: str) -> bool:
-        return checked.get(source, "not due") not in ("not due", "off", "failed")
+        state = checked.get(source, "not due")
+        if fresh:
+            return state not in ("off", "failed") and hub.enabled({"email": "mail"}.get(source, source))
+        return state not in ("not due", "off", "failed")
 
     changed = 0
-    steps = [("linkedin", sync_toolkit), ("linkedin", linkedin), ("whatsapp", whatsapp), ("email", email),
-             ("calendar", calendar)]
+    steps = [("linkedin", linkedin), ("whatsapp", whatsapp), ("email", email), ("calendar", calendar)]
+    if not fresh:
+        steps.insert(0, ("linkedin", sync_toolkit))
     for source, step in steps:
         if not was_checked(source):
             continue
@@ -271,5 +389,4 @@ async def run(st, hub: MCPHub, checked: dict[str, str], errors: list[str]) -> in
             changed += await step(st, hub)
         except (MCPToolError, OSError) as exc:
             errors.append(f"reconcile {source}: {exc}")
-    return changed
-
+    return changed + overtaken(st)

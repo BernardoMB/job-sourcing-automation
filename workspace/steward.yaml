@@ -74,6 +74,7 @@ mail:
   file_application_acks: true
   applications_label: Jobs
   cleanup_handled: true
+  delete_rejections: true
   initial_lookback_days: 7
   max_per_poll: 40
   prefilter: keywords
@@ -86,6 +87,7 @@ calendar:
   token_file: secrets/google_token.json
   poll_minutes: 5
   invite_lookahead_days: 21
+  confirm_invites: true
   server: null
 scheduling:
   working_days:
@@ -100,6 +102,7 @@ scheduling:
   default_duration_minutes: 30
   min_notice_hours: 18
   lookahead_days: 10
+  email_availability_days: 14
   max_slots: 3
   avoid: []
   book_on_accept: true
@@ -113,6 +116,7 @@ linkedin:
   business_hours: 09:00-19:00
   min_delay_seconds: 60
   max_delay_seconds: 240
+  recheck_hours: 48
   upstream:
     command: ''
     args: []
@@ -153,8 +157,33 @@ whatsapp:
   server: null
 notion:
   enabled: true
-  token_env: NOTION_TOKEN
-  database_id: 40068ba4-e039-81b4-955f-c64d3284b5ad
+  poll_minutes: 15
+  lookahead_days: 60
+  only_calendar_views: false
+  playwright_mcp:
+    command: npx
+    args:
+    - -y
+    - '@playwright/mcp@0.0.84'
+    env: {}
+    url: ''
+    token_env: ''
+    tools: {}
+  browser: msedge
+  profile_dir: secrets/notion-browser
+  login_timeout_minutes: 15
+work_calendar:
+  enabled: false
+  source: ics
+  ics_url_env: WORK_CALENDAR_ICS_URL
+  graph_client_id: ''
+  graph_tenant: organizations
+  token_file: secrets/microsoft_token.json
+  poll_minutes: 10
+  lookahead_days: 30
+  detail: title
+  title_prefix: '[Work] '
+  include_free: false
   server: null
 cv:
   path: cv
