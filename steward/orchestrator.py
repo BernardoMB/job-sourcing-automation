@@ -17,8 +17,8 @@ import re
 from datetime import timedelta
 from typing import Any
 
-from steward import (acknowledgments, activity, assessments, channels, decisions, linkedin_bridge, mail_cleanup,
-                     notify, notion_sync, pipeline, priority, reconcile, sound)
+from steward import (acknowledgments, activity, assessments, availability, channels, decisions, linkedin_bridge,
+                     mail_cleanup, notify, notion_sync, pipeline, priority, reconcile, sound)
 from steward import tasks as tasks_mod
 from steward.agents import classifier, cv_analyst, drafter, fewshot, instructor, scheduler
 from steward.agents.base import AgentContext
@@ -585,7 +585,16 @@ class Steward:
         out = {"escalated": 0, "redrafted": 0}
         min_notice = self.cfg.scheduling.min_notice_hours
         now = utcnow()
-        for d in self.db.query("SELECT * FROM drafts WHERE status IN ('pending', 'approved', 'edited') ORDER BY id"):
+        drafts = self.db.query("SELECT * FROM drafts WHERE status IN ('pending', 'approved', 'edited') ORDER BY id")
+        # The times open replies offer, checked against your live Google Calendar (one read for all of them).
+        offering = {d["id"]: slots for d in drafts
+                    if (slots := availability.offered(d)) and availability.mentions(d, slots)}
+        windows = None
+        if any(offering.values()) and hub.enabled("calendar"):
+            windows = await availability.free_windows(
+                hub, self.cfg, availability.horizon([s for slots in offering.values() for s in slots]))
+            self.db.kv_set(availability.CHECKED_KEY, now_iso())
+        for d in drafts:
             opp = self.db.get_opportunity(d["opportunity_id"])
             reasons = loads(d["route_reasons_json"], []) or []
             if opp and opp["stage"] == "offer" and not any(r.startswith("Offer room") for r in reasons):
@@ -609,6 +618,8 @@ class Steward:
             slots = (loads(d["analysis_json"], {}) or {}).get("schedule", {}).get("slots", []) or []
             if not stale and slots and any((parse_iso(s.get("start")) or now) <= now for s in slots):
                 stale = "Some of the times this reply offers have passed."
+            if not stale and windows is not None and offering.get(d["id"]):
+                stale = availability.stale_reason(self.cfg, availability.no_longer_free(offering[d["id"]], windows))
             if stale:
                 self.db.update("drafts", d["id"], {"status": "superseded",
                                                    "status_reason": f"{stale} Re-drafted with fresh availability."})

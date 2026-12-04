@@ -96,7 +96,7 @@ def test_cancelled_and_moved_meetings_are_noticed(steward):
     draft = steward.db.query_one("SELECT * FROM drafts WHERE event_id = ?", (ev["id"],))
     action = json.loads(draft["actions_json"])[-1]
     assert action["type"] == "send_email" and action["payload"]["to"] == ["nina.ross@cobalt-cloud.example"]
-    assert "Here are a few times" in action["payload"]["body"]
+    assert "Here is my availability for the next 10 business days" in action["payload"]["body"]
 
 
 def test_reprioritization_reacts_to_stage_and_clock(steward):

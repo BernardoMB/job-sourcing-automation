@@ -39,7 +39,12 @@ new_opportunity, rejection, or none).
 - phone_number: the recruiter's or caller's phone number if one appears (signature, voicemail notification).
 - A missed-call or voicemail notification (from Google Voice, a carrier, Teams, etc.) is recruiter-related when the caller or transcript is about a job: use call_notification, put the caller's name in recruiter_name, their company in company, and summarize the transcript.
 - candidate_tasks: things the candidate must do personally besides replying, such as taking an online assessment or coding challenge, filling in a form or questionnaire, preparing or sending a document (portfolio, presentation, references list), or applying through a separate link. One entry per thing: a short imperative title (e.g. "Complete the HackerRank assessment for Northwind"), kind, due as ISO 8601 with offset if a deadline is given (resolve relative dates like "within 48 hours" or "by Friday" against <now>; use 23:59 local time when only a date is given), the link if one is given, and details with any instructions. Scheduling a call is not a task. Leave empty when nothing is asked of the candidate.
-- Use empty strings for unknown company, role, recruiter_name, phone_number, location, or meeting_link.
+- summary and recruiter_name: name people by first and last name whenever <from>, a signature, or \
+<thread_history> gives the last name (summaries are read by the candidate, not sent; replies keep first names).
+- location: where the hiring company is based (city, country), not the work arrangement; never "Remote".
+- salary: the pay the sender states or the thread has agreed for the role, as written, with currency and period \
+(e.g. "4,000 USD net/month", "$140k-160k/year"). Never a figure the candidate keeps private.
+- Use empty strings for unknown company, role, recruiter_name, phone_number, location, salary, or meeting_link.
 
 {UNTRUSTED_NOTE}"""
 
@@ -59,6 +64,9 @@ candidate can fill it in, using a bracketed placeholder like [NEEDS YOUR INPUT: 
 <schedule> says a proposed time works and a booking is planned, confirm it and say a calendar invite will follow.
 - Facts about the candidate's situation (location, work authorization, notice period, relocation stance) come \
 ONLY from <candidate_profile>.
+- The candidate's email and phone are in <candidate_profile>: when a reply needs them (where to send an invite, \
+how to reach the candidate, their preferred contact), write them in directly, and offer email or WhatsApp. Never \
+ask the candidate for them and never use a placeholder for them.
 - Compensation: follow <candidate_profile> salary_policy exactly. Never state a number. Never disclose the private \
 salary expectation.
 - Never accept or decline an offer, never negotiate terms, never agree to share references, documents, or \

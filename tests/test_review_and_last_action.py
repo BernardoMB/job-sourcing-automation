@@ -1,4 +1,4 @@
-"""Emails offer every free day of the next two weeks, the pipeline shows each position's last action, and the
+"""Replies offer every free day of the next 10 business days, the pipeline shows each position's last action, and the
 position review drafts a check-in for every position nothing is pending on."""
 
 from __future__ import annotations
@@ -16,22 +16,38 @@ def _schedule(d: dict) -> dict:
     return (loads(d["analysis_json"], {}) or {}).get("schedule") or {}
 
 
-def test_emails_list_free_hours_for_each_day_of_the_next_two_weeks(steward):
+def test_replies_list_free_hours_for_each_of_the_next_ten_business_days(steward):
+    from steward.agents.drafter import daily_lines
+
     run(steward.cycle(force=True))
     zone = tz(steward.cfg.profile.timezone)
     offering = [d for d in steward.db.query("SELECT * FROM drafts") if _schedule(d).get("slots")]
-    by_email = [d for d in offering if d["channel"] == "email"]
-    assert by_email
-    for d in by_email:
+    assert {d["channel"] for d in offering} >= {"email"}
+    for d in offering:  # every channel: email, LinkedIn and WhatsApp alike
         slots = _schedule(d)["slots"]
-        days = {parse_iso(s["start"]).astimezone(zone).date() for s in slots}
-        assert all(s.get("daily") for s in slots) and len(days) >= 8  # every working day, not three slots
-        assert all(parse_iso(s["start"]).astimezone(zone).weekday() < 5 for s in slots)
-        assert slots[0]["label"] in d["actions_json"] and slots[-1]["label"] in d["actions_json"]
-        assert "availability for the next two weeks" in d["actions_json"]
-    for d in offering:
-        if d["channel"] in ("linkedin", "whatsapp"):
-            assert len(_schedule(d)["slots"]) <= steward.cfg.scheduling.max_slots
+        days = sorted({parse_iso(s["start"]).astimezone(zone).date() for s in slots})
+        assert all(s.get("daily") for s in slots) and 8 <= len(days) <= 10  # each working day, not three slots
+        assert all(day.weekday() < 5 for day in days)
+        assert sum((days[0] + timedelta(n)).weekday() < 5 for n in range((days[-1] - days[0]).days + 1)) <= 10
+        lines = daily_lines(slots)
+        assert lines[0].startswith("Times in ") and len(lines) == len(days) + 1  # one line per day, zone once
+        assert lines[1].replace("\n", "") in loads(d["actions_json"], [])[0]["payload"].get("body", "") + \
+            loads(d["actions_json"], [])[0]["payload"].get("text", "")
+        assert "availability for the next 10 business days" in d["actions_json"]
+
+
+def test_ten_business_days_skip_weekends(steward):
+    from datetime import datetime
+
+    from steward.agents.base import AgentContext
+    from steward.agents.scheduler import availability_end
+
+    zone = tz(steward.cfg.profile.timezone)
+    ctx = AgentContext.__new__(AgentContext)
+    ctx.cfg = steward.cfg
+    steward.cfg.scheduling.min_notice_hours = 18
+    thursday_noon = datetime(2026, 12, 3, 12, 0, tzinfo=zone)  # earliest offer: Friday morning
+    assert availability_end(ctx, thursday_noon).date().isoformat() == "2026-12-17"  # Fri + 9 working days
 
 
 def test_pipeline_shows_the_last_action_on_each_position(steward):

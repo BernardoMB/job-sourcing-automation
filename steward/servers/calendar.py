@@ -185,19 +185,44 @@ class GoogleCalendar:
         ).execute()
         return [self._norm(i) for i in res.get("items", []) if i.get("status") != "cancelled"]
 
+    _NOT_BUSY = ("#holiday@", "#contacts@", "#weeknum@", "#weather@")
+
+    def busy_calendars(self) -> dict[str, str]:
+        """{calendar id: name} whose events make you busy: calendar.busy_calendars, where "all" means every
+        calendar you own or can edit (your main one always included), read live from Google."""
+        wanted = [c for c in (cal_cfg.busy_calendars or []) if c]
+        if wanted and "all" not in wanted:
+            return {c: c for c in dict.fromkeys([self.cal, *wanted])}
+        found = {self.cal: "your calendar"}
+        token = None
+        while True:
+            page = self.svc.calendarList().list(minAccessRole="writer", pageToken=token).execute()
+            for c in page.get("items", []):
+                if c.get("deleted") or any(tag in c.get("id", "") for tag in self._NOT_BUSY):
+                    continue
+                found["primary" if c.get("primary") and self.cal == "primary" else c["id"]] = \
+                    c.get("summaryOverride") or c.get("summary") or c["id"]
+            token = page.get("nextPageToken")
+            if not token:
+                return found
+
     def busy(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        """Busy time across every calendar that counts (busy_calendars), straight from Google: nothing is cached."""
+        names = self.busy_calendars()
         res = self.svc.freebusy().query(
-            body={"timeMin": to_iso(start), "timeMax": to_iso(end), "items": [{"id": self.cal}]}
+            body={"timeMin": to_iso(start), "timeMax": to_iso(end), "items": [{"id": c} for c in names]}
         ).execute()
-        busy = res.get("calendars", {}).get(self.cal, {}).get("busy", [])
         titled = {(e["start"], e["end"]): e for e in self.list(start, end)}
         out = []
-        for b in busy:
-            match = next((e for (s, f), e in titled.items()
-                          if parse_iso(s) == parse_iso(b["start"]) and parse_iso(f) == parse_iso(b["end"])), None)
-            out.append({"id": match["id"] if match else "", "title": match["title"] if match else "Busy",
-                        "start": b["start"], "end": b["end"]})
-        return out
+        for cal_id, info in (res.get("calendars") or {}).items():
+            for b in info.get("busy", []):
+                match = next((e for (s, f), e in titled.items()
+                              if parse_iso(s) == parse_iso(b["start"]) and parse_iso(f) == parse_iso(b["end"])), None)
+                other = names.get(cal_id, cal_id) if cal_id != self.cal else ""
+                out.append({"id": match["id"] if match else "",
+                            "title": match["title"] if match else (f"Busy ({other})" if other else "Busy"),
+                            "start": b["start"], "end": b["end"], "calendar": cal_id})
+        return sorted(out, key=lambda b: parse_iso(b["start"]) or start)
 
     def create(self, body: dict[str, Any]) -> dict[str, Any]:
         event = {

@@ -16,7 +16,7 @@ import hashlib
 from datetime import timedelta
 from typing import Any
 
-from steward import activity, channels, decisions, pipeline
+from steward import activity, availability, channels, decisions, pipeline
 from steward.config import Config
 from steward.db import Database, dumps, loads
 from steward.ledger import Ledger
@@ -192,6 +192,11 @@ class Executor:
         gaps = decisions.unfilled([action])
         if gaps:
             raise ValueError(f"The reply still contains {gaps[0]}; it was not sent. Edit it and approve it again")
+        if kind in ("send_email", "send_linkedin", "send_whatsapp"):
+            # The times it offers are checked against your live Google Calendar right before it goes out.
+            stale = await availability.recheck(self.hub, self.cfg, draft)
+            if stale:
+                raise SlotConflict(f"{stale} It was not sent; drafting it again with fresh availability.")
         if kind == "send_email":
             if any(channels.is_linkedin_address(t) for t in p["to"] + (p.get("cc") or [])):
                 raise ValueError("Job Sourcer never emails LinkedIn addresses; LinkedIn messages are answered on "

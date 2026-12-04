@@ -34,6 +34,8 @@ class ServerSpec(BaseModel):
 class Profile(BaseModel):
     name: str = "Your Name"
     email: str = ""
+    # Shared in replies whenever a recruiter needs it. Empty: the number of the linked WhatsApp account is used.
+    phone: str = ""
     timezone: str = "UTC"
     headline: str = ""
     linkedin_url: str = ""
@@ -108,6 +110,10 @@ class MailConfig(BaseModel):
 class CalendarConfig(BaseModel):
     backend: Literal["google", "sandbox", "disabled"] = "sandbox"
     calendar_id: str = "primary"
+    # Whose busy time counts when finding your free time: "all" = every calendar you own or can edit (work
+    # mirrors such as a synced Outlook calendar included; holiday and birthday calendars left out), or a list of
+    # calendar ids. Read live from Google each time availability is computed or re-checked.
+    busy_calendars: list[str] = Field(default_factory=lambda: ["all"])
     credentials_file: str = "secrets/google_credentials.json"
     token_file: str = "secrets/google_token.json"
     poll_minutes: int = 2
@@ -126,8 +132,9 @@ class SchedulingConfig(BaseModel):
     default_duration_minutes: int = 30
     min_notice_hours: int = 18
     lookahead_days: int = 10
-    # An email offering times lists your free hours for every working day this many days ahead.
-    email_availability_days: int = 14
+    # A reply offering times (email, LinkedIn or WhatsApp) lists your free hours for each of this many working days.
+    availability_business_days: int = 10
+    email_availability_days: int = 14  # no longer used: availability_business_days replaced it
     max_slots: int = 3
     avoid: list[str] = Field(default_factory=list)  # e.g. ["Fri 15:00-18:00"]
     book_on_accept: bool = True
