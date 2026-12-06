@@ -331,7 +331,7 @@ An example:
 ```
 
 When a sync adds events you also get a toast in the dashboard, a desktop alert if you turned them on, and a phone
-notification if you set one up in step 10.
+notification if you set one up in step 12.
 
 **If something goes wrong:**
 
@@ -417,22 +417,39 @@ Settings are under `work_calendar:` in `steward.yaml`: `enabled`, `source`, `det
 `poll_minutes` (10), `lookahead_days` (30), `include_free`, `graph_client_id`, and `graph_tenant`. To stop, switch
 the mirror off in Setup. Copies already made stay on your calendar.
 
-## 10. Notifications (Setup → step 10)
+## 10. How often Job Sourcer checks (Setup → step 10)
+
+Set the minutes between checks of email, calendar invitations, LinkedIn, and WhatsApp, and between syncs of the
+Availability calendar (below). Press **Save intervals**; the new intervals apply from the next check.
+
+## 11. Availability calendar (Setup → step 11) — on by default
+
+Every **30 minutes** Job Sourcer copies every event from all your calendars (the ones you own or can edit, work
+mirrors included; holiday and birthday calendars left out) onto your Google calendar called **Availability**. Each
+copy is titled **Busy** and has the time only: no title, description, place, guests, or reminders. Overlapping
+events become one block; moved and cancelled events follow; free events and invitations you declined are left out.
+Anything you add to the Availability calendar yourself is never touched. Share that calendar with anyone who should
+see when you are free. The calendar must already exist in your Google account; if it does not, the Activity log
+says so. Turn the sync off with the switch in Setup step 11 (blocks already copied stay). Settings in
+`steward.yaml`: `calendar.availability_sync`, `availability_calendar`, `availability_sync_minutes` (30), and
+`availability_days` (60).
+
+## 12. Notifications (Setup → step 12)
 
 Every check that brings new events (a recruiter message, a call, an invite, a moved or cancelled meeting) plays
 `assets/Tethys Nexus 5.mp3` on this computer, even when the window is closed. Mail filtered out as unrelated stays
 silent, and so is any WhatsApp chat that is not about a job. Switch it off, or press **Play test sound**, in Setup
-step 10. To use another sound, set
+step 12. To use another sound, set
 `notifications.sound_file` in `steward.yaml`.
 
 The dashboard updates live, and the **🔔 Desktop alerts** button gives Windows notifications. To get alerts on
 your phone too:
 
 - **ntfy**: install the ntfy app, subscribe to a long random topic name, and paste `https://ntfy.sh/<topic>` in
-  Setup step 10.
+  Setup step 12.
 - **Telegram**: create a bot with @BotFather, paste its token, and paste your chat id.
 
-## 11. Start when you log in (Setup → step 11)
+## 13. Start when you log in (Setup → step 13)
 
 Turn this on so Job Sourcer keeps watching even when its window is closed. Turning it off removes the startup entry.
 
@@ -441,8 +458,8 @@ Turn this on so Job Sourcer keeps watching even when its window is closed. Turni
 ## How it works day to day
 
 - Job Sourcer wakes up every **30 seconds** and checks email every **1 minute**, your calendar every **2 minutes**,
-  and LinkedIn every **10 minutes**. It copies your work calendar every **10 minutes** and your Notion events every
-  **15 minutes**, when those are set up. The intervals are in `steward.yaml`: `mail.poll_minutes`,
+  and LinkedIn every **10 minutes**. It syncs the Availability calendar every **30 minutes**, and copies your work calendar every **10 minutes** and your Notion events every
+  **15 minutes**, when those are set up. Change the intervals in Setup step 10, or in `steward.yaml`: `mail.poll_minutes`,
   `calendar.poll_minutes`, `linkedin.poll_minutes`, `work_calendar.poll_minutes`, and `notion.poll_minutes`. Only
   new messages cost AI calls; the Notion sync never calls the AI. Its runs are logged in
   `workspace/data/logs/notion-sync.log`.

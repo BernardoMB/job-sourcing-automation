@@ -116,6 +116,7 @@ class Steward:
                 ("whatsapp", self.ingest_whatsapp, self.cfg.whatsapp.poll_minutes),
                 ("calendar", self.ingest_calendar, self.cfg.calendar.poll_minutes),
                 ("workcal", self.sync_work_calendar, self.cfg.work_calendar.poll_minutes),
+                ("availability", self.sync_availability_calendar, self.cfg.calendar.availability_sync_minutes),
             ):
                 # A LinkedIn message notification in the mail makes LinkedIn due right away.
                 nudged = source == "linkedin" and bool(self.db.kv_get("linkedin:check_now"))
@@ -189,7 +190,7 @@ class Steward:
 
     def _log_check(self, trigger: str, checked: dict[str, str], summary: dict[str, Any], seconds: float) -> None:
         names = {"email": "email", "linkedin": "LinkedIn", "whatsapp": "WhatsApp", "calendar": "calendar",
-                 "workcal": "work calendar"}
+                 "workcal": "work calendar", "availability": "Availability calendar"}
         idle = all(state in ("not due", "off") for state in checked.values()) and not (
             summary["processed"] or summary["auto_executed"] or summary.get("deferred_retried") or summary["errors"]
             or summary.get("reconciled") or summary.get("cleaned"))
@@ -886,6 +887,28 @@ class Steward:
             activity.record(self.db, "calendar", f"Work calendar: {added} meeting(s) added, {moved} moved, "
                             f"{removed} cancelled ones removed from your calendar.")
         return added + moved + removed
+
+    async def sync_availability_calendar(self, hub: MCPHub) -> int:
+        """Copy every calendar's busy time onto the Availability calendar as "Busy" blocks (time only)."""
+        c = self.cfg.calendar
+        if not (c.availability_sync and hub.enabled("calendar")):
+            raise IntegrationDisabled("Availability calendar sync is off")
+        res = await hub.call("calendar", "sync_availability",
+                             {"calendar_name": c.availability_calendar, "days": c.availability_days},
+                             capability=ExecutorCapability(), timeout=300)
+        if res.get("status") == "missing":
+            if self.db.kv_get("availability:missing_noted") != c.availability_calendar:
+                activity.record(self.db, "calendar", f"No calendar called “{c.availability_calendar}” in your Google "
+                                "account, so busy times were not copied. Create it, or turn the sync off in Setup.",
+                                "warn")
+                self.db.kv_set("availability:missing_noted", c.availability_calendar)
+            return 0
+        self.db.kv_set("availability:missing_noted", None)
+        changed = int(res.get("added", 0)) + int(res.get("removed", 0))
+        if changed:
+            activity.record(self.db, "calendar", f"{c.availability_calendar} calendar: {res.get('added', 0)} busy "
+                            f"block(s) added, {res.get('removed', 0)} removed.")
+        return changed
 
     async def ingest_calendar(self, hub: MCPHub) -> int:
         res = await hub.call("calendar", "pending_invites", {"days": self.cfg.calendar.invite_lookahead_days})

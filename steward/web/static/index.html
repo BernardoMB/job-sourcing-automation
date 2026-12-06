@@ -408,7 +408,7 @@ function renderHeader() {
   const c = B.counts, loop = B.loop;
   const last = B.last_cycle && B.last_cycle.at ? new Date(B.last_cycle.at).toLocaleTimeString() : "not yet";
   const dot = !loop.watching ? "off" : loop.running ? "busy" : "";
-  const watching = loop.watching ? `Watching: email every ${loop.polls.email} min, calendar ${loop.polls.calendar} min, LinkedIn ${loop.polls.linkedin} min${loop.polls.whatsapp ? `, WhatsApp ${loop.polls.whatsapp} min` : ""}` : "Not watching (started with --no-watch)";
+  const watching = loop.watching ? `Watching: email every ${loop.polls.email} min, calendar ${loop.polls.calendar} min, LinkedIn ${loop.polls.linkedin} min${loop.polls.whatsapp ? `, WhatsApp ${loop.polls.whatsapp} min` : ""}${loop.polls.availability ? `, Availability calendar sync ${loop.polls.availability} min` : ""}` : "Not watching (started with --no-watch)";
   $("#status").innerHTML = `<span class="dot ${dot}"></span>${esc(watching)} · last check ${esc(last)} · ${esc(B.llm.provider)} (${esc(B.llm.model)})${loop.last_error ? " · ⚠ " + esc(loop.last_error) : ""}`;
   const paused = B.llm.paused;
   const pb = $("#pauseBanner");
@@ -1436,24 +1436,38 @@ async function renderSetup() {
         <div id="msState" class="meta"></div>`
       : `<div class="meta"><b>Calendar link.</b> In Outlook on the web: Settings → Calendar → Shared calendars → <b>Publish a calendar</b>, pick your calendar and what it may show, press Publish, then copy the <b>ICS</b> link and paste it here. If Publish is missing, your company has turned it off: use Sign in with Microsoft, or ask IT.</div>${secret("WORK_CALENDAR_ICS_URL")}`}
       <div class="buttons">${test("workcal")}</div>`)}
-    ${step(10, "notifications", "Notifications", `<label class="switch"><input type="checkbox" id="soundOn" ${v["notifications.sound"] ? "checked" : ""}> Play a sound on this computer when new events arrive (a recruiter message, call, invite, or meeting change)</label>
+    ${step(10, "intervals", "How often Job Sourcer checks", `<div class="meta">Minutes between checks of each source. A shorter interval notices new messages sooner; a longer one is gentler on your accounts and your Claude usage. LinkedIn messages also get checked at once when an email says someone wrote to you.</div>
+      <div class="grid2">${field("mail.poll_minutes", "Email every (minutes)")}${field("calendar.poll_minutes", "Calendar invitations every (minutes)")}
+        ${field("linkedin.poll_minutes", "LinkedIn every (minutes)")}${field("whatsapp.poll_minutes", "WhatsApp every (minutes)")}
+        ${field("calendar.availability_sync_minutes", "Availability calendar sync every (minutes)")}</div>
+      <div class="buttons">${save(["mail.poll_minutes", "calendar.poll_minutes", "linkedin.poll_minutes", "whatsapp.poll_minutes", "calendar.availability_sync_minutes"], "Save intervals")}</div>`)}
+    ${step(11, "availability", "Availability calendar", `<div class="meta">Copies every event from all your calendars onto your Google calendar called <b>${esc(v["calendar.availability_calendar"])}</b>, each one titled “Busy” with the time only: no title, description, place, or guests. Moved and cancelled events follow. Share that calendar to show people when you are free.</div>
+      <label class="switch"><input type="checkbox" id="availOn" ${v["calendar.availability_sync"] ? "checked" : ""}> Sync busy times to the ${esc(v["calendar.availability_calendar"])} calendar every ${esc(v["calendar.availability_sync_minutes"])} minutes</label>
+      <div class="grid2">${field("calendar.availability_calendar", "Calendar name")}${field("calendar.availability_days", "Days ahead to sync")}</div>
+      <div class="buttons">${save(["calendar.availability_calendar", "calendar.availability_days"])}</div>`)}
+    ${step(12, "notifications", "Notifications", `<label class="switch"><input type="checkbox" id="soundOn" ${v["notifications.sound"] ? "checked" : ""}> Play a sound on this computer when new events arrive (a recruiter message, call, invite, or meeting change)</label>
       <div class="buttons"><button class="btn small" id="soundTest">Play test sound</button><span class="result" id="soundResult"></span></div>
       <div class="meta">Phone notifications (optional):</div>
       <div class="grid2">${field("notifications.ntfy_url", "ntfy topic URL", "text", "e.g. https://ntfy.sh/your-long-random-topic")}${field("notifications.telegram_chat_id", "Telegram chat id")}${field("notifications.quiet_hours", "Quiet hours")}</div>
       ${secret("TELEGRAM_BOT_TOKEN")}<div class="buttons"><button class="btn small primary" id="notifSave">Save</button></div>`)}
-    ${step(11, "autostart", "Start when you log in", `<label class="switch"><input type="checkbox" id="autoStart" ${S.autostart ? "checked" : ""} ${S.autostart_supported ? "" : "disabled"}> Start Job Sourcer automatically at Windows login (keeps watching even if this window is closed)</label>`)}
+    ${step(13, "autostart", "Start when you log in", `<label class="switch"><input type="checkbox" id="autoStart" ${S.autostart ? "checked" : ""} ${S.autostart_supported ? "" : "disabled"}> Start Job Sourcer automatically at Windows login (keeps watching even if this window is closed)</label>`)}
   `;
   host.querySelectorAll("[data-tz]").forEach(a => a.addEventListener("click", (e) => { e.preventDefault(); host.querySelector('[data-k="profile.timezone"]').value = a.dataset.tz; }));
   host.querySelectorAll("[data-save]").forEach(b => b.addEventListener("click", () => {
-    const changes = {};
+    const changes = {}; let bad = "";
     b.dataset.save.split(",").forEach(k => {
       const el = host.querySelector(`[data-k="${k}"]`);
       if (!el) return;
       let val = el.value;
       if (el.dataset.list || ["profile.target_roles", "profile.preferred_locations", "profile.facts"].includes(k)) val = val.split(",").map(x => x.trim()).filter(Boolean);
-      if (k === "scheduling.buffer_minutes") val = parseInt(val || "0", 10);
+      if (/(_minutes|_days)$/.test(k)) {
+        val = parseInt(val, 10);
+        if (!(val >= 1) && k !== "scheduling.buffer_minutes") { bad = k; return; }
+        if (isNaN(val)) val = 0;
+      }
       changes[k] = val;
     });
+    if (bad) return toast("Enter a whole number of 1 or more.");
     act(() => api("/api/setup/config", "POST", { changes }), "Saved.").then(renderSetup);
   }));
   host.querySelectorAll("[data-save-secret]").forEach(b => b.addEventListener("click", () => {
@@ -1486,6 +1500,8 @@ async function renderSetup() {
   $("#notionLogBtn").addEventListener("click", () => { notionLogOpen = !notionLogOpen; $("#notionLogWrap").classList.toggle("hidden", !notionLogOpen); $("#notionLogBtn").textContent = notionLogOpen ? "Hide sync log" : "View sync log"; if (notionLogOpen) loadNotionLog(); });
   $("#notionForget").addEventListener("click", () => { if (!confirm("Forget the saved Notion session? The next sync opens a browser window for you to sign in again.")) return; act(() => api("/api/setup/notion/forget", "POST", {}), (r) => r.removed ? "Notion session forgotten." : "There was no saved session.").then(renderSetup); });
   if (notionLogOpen) loadNotionLog();
+  $("#availOn").addEventListener("change", (e) => act(() => api("/api/setup/config", "POST", { changes: { "calendar.availability_sync": e.target.checked } }),
+    e.target.checked ? `Busy times will be copied to the ${v["calendar.availability_calendar"]} calendar.` : "Availability calendar sync is off. Blocks already there stay.").then(renderSetup));
   $("#wcOn").addEventListener("change", (e) => act(() => api("/api/setup/config", "POST", { changes: { "work_calendar.enabled": e.target.checked } }),
     e.target.checked ? "Your work calendar will be copied every 10 minutes." : "Work calendar copying is off. Copies already made stay.").then(renderSetup));
   const msShow = async () => {

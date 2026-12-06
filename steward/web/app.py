@@ -284,7 +284,9 @@ def create_app(cfg: Config, watch: bool = True, tick: int | None = None) -> Fast
                      "tick": int(tick or C().dashboard.tick_seconds),
                      "polls": {"email": C().mail.poll_minutes, "calendar": C().calendar.poll_minutes,
                                "linkedin": C().linkedin.poll_minutes,
-                               "whatsapp": C().whatsapp.poll_minutes if C().whatsapp.backend != "disabled" else 0}}
+                               "whatsapp": C().whatsapp.poll_minutes if C().whatsapp.backend != "disabled" else 0,
+                               "availability": C().calendar.availability_sync_minutes
+                               if C().calendar.availability_sync and C().calendar.backend != "disabled" else 0}}
         b["stages"] = STAGES
         b["settings"] = {"execute_on_approve": execute_on_approve()}
         b["linkedin_hours"] = C().linkedin.business_hours

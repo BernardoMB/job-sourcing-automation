@@ -170,3 +170,31 @@ def free_windows(busy: list[dict[str, Any]], window_start: datetime, window_end:
                 out.append({"start": start.isoformat(), "end": end_of_day.isoformat()})
         day += timedelta(days=1)
     return out
+
+
+# -- the Availability calendar (time only, every block titled "Busy") -----------------------------------------------
+def merge_busy(blocks: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    """Busy time from every calendar as one list: overlapping or touching blocks become one."""
+    out: list[tuple[datetime, datetime]] = []
+    for s, e in sorted((s, e) for s, e in blocks if e > s):
+        if out and s <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], e))
+        else:
+            out.append((s, e))
+    return out
+
+
+def availability_plan(wanted: list[tuple[datetime, datetime]], existing: list[dict[str, Any]]
+                      ) -> tuple[list[tuple[datetime, datetime]], list[str]]:
+    """What turns the Availability calendar into `wanted`: (blocks to add, event ids to delete). An existing block
+    that matches a wanted one exactly is kept; a duplicate of it is deleted."""
+    want = {(s, e) for s, e in wanted}
+    seen: set[tuple[datetime, datetime]] = set()
+    delete: list[str] = []
+    for ev in existing:
+        key = (parse_iso(ev["start"]), parse_iso(ev["end"]))
+        if key in want and key not in seen:
+            seen.add(key)
+        else:
+            delete.append(ev["id"])
+    return sorted(want - seen), delete

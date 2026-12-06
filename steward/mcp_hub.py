@@ -41,6 +41,7 @@ EXECUTOR_ONLY = {
     ("calendar", "add_invite"),
     ("calendar", "sync_copy"),
     ("calendar", "remove_copy"),
+    ("calendar", "sync_availability"),
     ("mail", "file_message"),
     ("mail", "trash_message"),
     ("linkedin", "toolkit_queue_decide"),

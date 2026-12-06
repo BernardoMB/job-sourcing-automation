@@ -11,9 +11,9 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from steward.scheduling import conflicts, evaluate_slot, find_slots, free_windows
+from steward.scheduling import availability_plan, conflicts, evaluate_slot, find_slots, free_windows, merge_busy
 from steward.servers.common import READ_ONLY_REMOTE, WRITE, JsonStore, guarded, make_server, server_config
-from steward.timeutil import parse_iso, to_iso, utcnow
+from steward.timeutil import parse_iso, to_iso, tz, utcnow
 
 cfg = server_config()
 cal_cfg = cfg.calendar
@@ -126,6 +126,28 @@ class SandboxCalendar:
                 e.update({k: body[k] for k in ("title", "start", "end", "description", "location")})
         self.store.save(data)
 
+    # The Availability calendar: kept apart from your events (it never counts as busy itself).
+    def find_calendar(self, name: str) -> str | None:
+        return name if name else None
+
+    def source_busy(self, start: datetime, end: datetime, exclude: str) -> list[tuple[datetime, datetime]]:
+        return [(parse_iso(b["start"]), parse_iso(b["end"])) for b in self.busy(start, end)]
+
+    def availability_events(self, cal_id: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        return [e for e in self.store.load().get("availability", [])
+                if parse_iso(e["start"]) < end and start < parse_iso(e["end"])]
+
+    def availability_add(self, cal_id: str, start: datetime, end: datetime) -> None:
+        data = self.store.load()
+        data.setdefault("availability", []).append(
+            {"id": f"av-{uuid.uuid4().hex[:10]}", "title": "Busy", "start": to_iso(start), "end": to_iso(end)})
+        self.store.save(data)
+
+    def availability_delete(self, cal_id: str, event_id: str) -> None:
+        data = self.store.load()
+        data["availability"] = [e for e in data.get("availability", []) if e["id"] != event_id]
+        self.store.save(data)
+
 
 class GoogleCalendar:
     def __init__(self) -> None:
@@ -200,6 +222,8 @@ class GoogleCalendar:
             for c in page.get("items", []):
                 if c.get("deleted") or any(tag in c.get("id", "") for tag in self._NOT_BUSY):
                     continue
+                if self._is_availability(c):
+                    continue  # only a time-only copy of the others
                 found["primary" if c.get("primary") and self.cal == "primary" else c["id"]] = \
                     c.get("summaryOverride") or c.get("summary") or c["id"]
             token = page.get("nextPageToken")
@@ -336,6 +360,66 @@ class GoogleCalendar:
         self.svc.events().patch(calendarId=self.cal, eventId=event_id, sendUpdates="none", body={
             "summary": body["title"], "description": body.get("description", ""), "location": body.get("location", ""),
             "start": {"dateTime": body["start"]}, "end": {"dateTime": body["end"]}}).execute()
+
+    # -- the Availability calendar: every event of every calendar, as "Busy" with the time only --------------------
+    @staticmethod
+    def _is_availability(c: dict[str, Any]) -> bool:
+        name = (cal_cfg.availability_calendar or "").strip().lower()
+        return bool(name) and name in {(c.get("summaryOverride") or "").strip().lower(),
+                                       (c.get("summary") or "").strip().lower(), c.get("id", "").lower()}
+
+    def find_calendar(self, name: str) -> str | None:
+        """The id of your calendar called `name` (one you own or can edit)."""
+        token = None
+        while True:
+            page = self.svc.calendarList().list(minAccessRole="writer", pageToken=token).execute()
+            for c in page.get("items", []):
+                if not c.get("deleted") and name.strip().lower() in {
+                        (c.get("summaryOverride") or "").strip().lower(), (c.get("summary") or "").strip().lower(),
+                        c.get("id", "").lower()}:
+                    return c["id"]
+            token = page.get("nextPageToken")
+            if not token:
+                return None
+
+    def source_busy(self, start: datetime, end: datetime, exclude: str) -> list[tuple[datetime, datetime]]:
+        """Busy time on every calendar that counts (free, declined and cancelled events left out by Google)."""
+        ids = [c for c in self.busy_calendars() if c != exclude]
+        out: list[tuple[datetime, datetime]] = []
+        step = timedelta(days=30)  # Google limits the span of one free/busy query
+        a = start
+        while a < end:
+            b = min(a + step, end)
+            for i in range(0, len(ids), 50):  # and the calendars in one query
+                res = self.svc.freebusy().query(body={"timeMin": to_iso(a), "timeMax": to_iso(b),
+                                                      "items": [{"id": c} for c in ids[i:i + 50]]}).execute()
+                for info in (res.get("calendars") or {}).values():
+                    out += [(parse_iso(x["start"]), parse_iso(x["end"])) for x in info.get("busy", [])]
+            a = b
+        return out
+
+    def availability_events(self, cal_id: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        """The "Busy" blocks Job Sourcer put on the Availability calendar (anything you add there yourself stays)."""
+        out, token = [], None
+        while True:
+            res = self.svc.events().list(calendarId=cal_id, timeMin=to_iso(start), timeMax=to_iso(end),
+                                         singleEvents=True, maxResults=2500, pageToken=token,
+                                         privateExtendedProperty="steward=availability").execute()
+            out += [{"id": i["id"], "start": i["start"].get("dateTime") or i["start"].get("date"),
+                     "end": i["end"].get("dateTime") or i["end"].get("date")}
+                    for i in res.get("items", []) if i.get("status") != "cancelled"]
+            token = res.get("nextPageToken")
+            if not token:
+                return out
+
+    def availability_add(self, cal_id: str, start: datetime, end: datetime) -> None:
+        self.svc.events().insert(calendarId=cal_id, sendUpdates="none", body={
+            "summary": "Busy", "start": {"dateTime": to_iso(start)}, "end": {"dateTime": to_iso(end)},
+            "transparency": "opaque", "reminders": {"useDefault": False},
+            "extendedProperties": {"private": {"steward": "availability"}}}).execute()
+
+    def availability_delete(self, cal_id: str, event_id: str) -> None:
+        self.svc.events().delete(calendarId=cal_id, eventId=event_id, sendUpdates="none").execute()
 
 
 _backend: SandboxCalendar | GoogleCalendar | None = None
@@ -577,6 +661,28 @@ def sync_external_event(
     return backend().sync_external({"source_key": source_key.strip(), "title": (title or "(untitled)")[:500],
                                     "start": s_val, "end": e_val, "all_day": all_day,
                                     "description": description[:4000]})
+
+
+@mcp.tool(annotations=WRITE)
+@guarded
+def sync_availability(calendar_name: str = "Availability", days: int = 60) -> dict[str, Any]:
+    """Copy the busy time of every calendar onto your calendar called `calendar_name`, from the start of today
+    through `days` ahead: each block titled "Busy", with the time only (no title, description, place, or guests).
+    Blocks that are no longer busy are removed; events you added there yourself are never touched. Executor only."""
+    b = backend()
+    cal_id = b.find_calendar(calendar_name)
+    if not cal_id:
+        return {"status": "missing", "calendar": calendar_name}
+    start = datetime.now(tz(cfg.profile.timezone)).replace(hour=0, minute=0, second=0, microsecond=0)
+    end = start + timedelta(days=max(1, days))
+    wanted = merge_busy(b.source_busy(start, end, cal_id))
+    add, delete = availability_plan(wanted, b.availability_events(cal_id, start, end))
+    for event_id in delete:
+        b.availability_delete(cal_id, event_id)
+    for s, e in add:
+        b.availability_add(cal_id, s, e)
+    return {"status": "ok", "calendar": calendar_name, "busy_blocks": len(wanted), "added": len(add),
+            "removed": len(delete)}
 
 
 @mcp.tool(annotations=WRITE)

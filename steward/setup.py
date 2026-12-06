@@ -30,7 +30,7 @@ SECRETS = {
 
 # Settings the dashboard may change. Anything else stays a deliberate edit of steward.yaml.
 EDITABLE_PREFIXES = ("profile.", "mail.", "calendar.", "scheduling.", "linkedin.backend", "linkedin.upstream",
-                     "linkedin.hourly_cap",
+                     "linkedin.hourly_cap", "linkedin.poll_minutes", "whatsapp.poll_minutes",
                      "linkedin.daily_cap", "linkedin.business_hours", "whatsapp.backend", "whatsapp.upstream",
                      "whatsapp.hourly_cap", "whatsapp.daily_cap", "whatsapp.business_hours", "notion.", "work_calendar.", "notifications.",
                      "autonomy.execute_on_approve", "autonomy.follow_up_after_days", "llm.provider", "llm.model",
@@ -336,6 +336,12 @@ def editable_values(cfg: Config) -> dict[str, Any]:
         "mail.backend": m.backend, "mail.username": m.username, "mail.imap_host": m.imap_host,
         "mail.smtp_host": m.smtp_host, "mail.folder": m.folder,
         "calendar.backend": cfg.calendar.backend,
+        "mail.poll_minutes": m.poll_minutes, "calendar.poll_minutes": cfg.calendar.poll_minutes,
+        "linkedin.poll_minutes": cfg.linkedin.poll_minutes, "whatsapp.poll_minutes": cfg.whatsapp.poll_minutes,
+        "calendar.availability_sync": cfg.calendar.availability_sync,
+        "calendar.availability_calendar": cfg.calendar.availability_calendar,
+        "calendar.availability_sync_minutes": cfg.calendar.availability_sync_minutes,
+        "calendar.availability_days": cfg.calendar.availability_days,
         "scheduling.work_start": cfg.scheduling.work_start, "scheduling.work_end": cfg.scheduling.work_end,
         "scheduling.buffer_minutes": cfg.scheduling.buffer_minutes,
         "linkedin.backend": cfg.linkedin.backend,
