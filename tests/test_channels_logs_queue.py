@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 
 import yaml
@@ -16,7 +17,7 @@ from steward.mcp_hub import MCPHub
 from steward.timeutil import now_iso, parse_iso, to_iso, tz, utcnow
 from steward.web.app import create_app
 
-from .conftest import run, sandbox_json
+from .conftest import run, run_paced, sandbox_json
 
 
 def _deliver(steward, uid: int, sender: str, subject: str, body: str, **extra) -> None:
@@ -228,6 +229,20 @@ def test_every_invitation_goes_on_the_calendar_whoever_sent_it(steward, monkeypa
 
 
 # -- logs, queue, execute -------------------------------------------------------------
+def steward_sent(workspace) -> list:
+    return json.loads((load_config(workspace).sandbox_path / "linkedin.json").read_text(encoding="utf-8"))["sent"]
+
+
+def steward_db_status(workspace, draft_id: int) -> str:
+    from steward.db import Database
+
+    db = Database(load_config(workspace).db_path)
+    try:
+        return db.get_draft(draft_id)["status"]
+    finally:
+        db.close()
+
+
 def test_queue_logs_and_execute_now(workspace):
     data = yaml.safe_load(workspace.read_text(encoding="utf-8"))
     local = utcnow().astimezone(tz(data["profile"]["timezone"]))
@@ -240,10 +255,20 @@ def test_queue_logs_and_execute_now(workspace):
         h = {"X-Steward-Token": token}
         client.post("/api/poll", headers=h)
         b = client.get("/api/briefing").json()
-        li = next(v for v in b["needs_decision"] + b["high_priority"] if v["channel"] == "linkedin")
-        client.post(f"/api/drafts/{li['id']}/decision", json={"decision": "approve"}, headers=h)
-        assert client.post("/api/go", headers=h).json()["deferred"] >= 1
+        li_all = [v for v in b["needs_decision"] + b["high_priority"] if v["channel"] == "linkedin"]
+        go_now, li = li_all[0], li_all[1]
+        client.post(f"/api/drafts/{go_now['id']}/decision", json={"decision": "approve"}, headers=h)
+        res = client.post("/api/go", headers=h).json()
+        # You said go: it goes out now, even outside LinkedIn business hours. Nothing is deferred.
+        assert res["deferred"] == 0 and res["executed"] >= 1
+        assert steward_sent(workspace) and steward_db_status(workspace, go_now["id"]) == "executed"
+        assert any("you said go" in e["message"] for e in client.get("/api/logs").json()["entries"])
 
+        # A send no one pressed Go for (a rule you activated) still waits for business hours.
+        actions = [{"payload": {"text": re.sub(r"\[NEEDS YOUR INPUT[^\]]*\]", "next month", a["payload"]["text"])}}
+                   if a["type"] == "send_linkedin" else {} for a in li["actions"]]
+        client.post(f"/api/drafts/{li['id']}/decision", json={"decision": "approve", "actions": actions}, headers=h)
+        run_paced(workspace, [li["id"]])
         queue = client.get("/api/queue").json()["items"]
         item = next(q for q in queue if q["id"] == li["id"])
         assert item["status"] == "deferred" and item["can_execute"] and "outside business hours" in item["reason"]
@@ -254,14 +279,15 @@ def test_queue_logs_and_execute_now(workspace):
         assert any(m.startswith("Check (you pressed Check now") for m in messages)
         assert any(m.startswith("You pressed Go") for m in messages)
         assert any("deferred, LinkedIn pacing: outside business hours" in m for m in messages)
+        sent_before = len(steward_sent(workspace))
 
         assert client.post(f"/api/drafts/{li['id']}/execute").status_code == 403  # needs the page token
         res = client.post(f"/api/drafts/{li['id']}/execute", headers=h).json()
         assert res["status"] == "executed"
         cfg = load_config(workspace)
-        assert json.loads((cfg.sandbox_path / "linkedin.json").read_text(encoding="utf-8"))["sent"]
+        assert len(steward_sent(workspace)) == sent_before + 1
         assert next(q for q in client.get("/api/queue").json()["items"] if q["id"] == li["id"])["status_label"] == "Done"
-        assert any("you pressed Execute" in e["message"] for e in client.get("/api/logs").json()["entries"])
+        assert sum("you said go" in e["message"] for e in client.get("/api/logs").json()["entries"]) >= 2
         assert client.post(f"/api/drafts/{li['id']}/execute", headers=h).status_code == 400  # only deferred items
 
 

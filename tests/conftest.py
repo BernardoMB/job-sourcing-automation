@@ -51,3 +51,24 @@ def drafts_by_company(steward: Steward) -> dict[str, dict]:
         opp = steward.db.get_opportunity(d["opportunity_id"]) or {}
         out[opp.get("company") or d["summary"]] = d
     return out
+
+
+def run_paced(workspace: Path, draft_ids: list[int]) -> None:
+    """Approved drafts run the way a rule you activated runs them, with no Go from you: human-paced, so a send
+    outside business hours is deferred (Go never defers: it sends right away)."""
+    from steward import decisions
+    from steward.executor import Executor
+    from steward.mcp_hub import MCPHub
+
+    s = Steward(load_config(workspace))
+    try:
+        for i in draft_ids:
+            decisions.commit(s.cfg, s.db, s.ledger, s.db.get_draft(i))
+
+        async def _run() -> None:
+            async with MCPHub(s.cfg) as hub:
+                await Executor(s.cfg, s.db, s.ledger, hub).run_queue()
+
+        run(_run())
+    finally:
+        s.db.close()

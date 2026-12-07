@@ -13,7 +13,7 @@ from steward import briefing, decisions
 from steward.timeutil import now_iso
 from steward.workspace import inject_whatsapp
 
-from .conftest import run, sandbox_json
+from .conftest import run, run_paced, sandbox_json
 
 RECRUITER = "5215512345678@s.whatsapp.net"
 PERSONAL = ("Mamá", "Diego", "Familia", "mole", "partido", "primo")
@@ -103,10 +103,13 @@ def test_whatsapp_replies_are_paced(steward):
         yaml.safe_dump(data, f, sort_keys=False)
     draft = _whatsapp_draft(steward)
     _approve_with_reply(steward, draft)
-    run(steward.go())
+    run_paced(path, [draft["id"]])  # run by a rule you activated (no Go from you): it waits
     assert steward.db.get_draft(draft["id"])["status"] == "deferred"
     assert "WhatsApp pacing" in steward.db.get_draft(draft["id"])["status_reason"]
     assert sandbox_json(steward, "whatsapp.json")["sent"] == []
+    run(steward.go())  # you said go: it goes out now, closed hours or not
+    assert steward.db.get_draft(draft["id"])["status"] == "executed"
+    assert len(sandbox_json(steward, "whatsapp.json")["sent"]) == 1
 
 
 @pytest.fixture()

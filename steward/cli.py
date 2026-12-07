@@ -517,7 +517,7 @@ def go(yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confi
             return
     result = asyncio.run(steward_obj().go())
     console.print(f"[green]Done.[/green] executed {result['executed']}, deferred {result['deferred']} "
-                  f"(human-paced LinkedIn), failed {result['failed']}, re-drafted {result.get('superseded', 0)}.")
+                  f"(rule-run sends waiting for business hours), failed {result['failed']}, re-drafted {result.get('superseded', 0)}.")
     for det in result["details"]:
         if det["status"] != "executed":
             console.print(f"  #{det['draft_id']} {det['status']}: {escape(det.get('reason') or '')}")

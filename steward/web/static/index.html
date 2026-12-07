@@ -1552,7 +1552,7 @@ $("#goBtn").addEventListener("click", async () => {
   const c = B.counts;
   if (!confirm(`Run the ${c.ready_to_go} item(s) under "Ready to go" in the Queue tab now? Approved replies will be sent and meetings booked.`)) return;
   const b = $("#goBtn"); b.disabled = true; b.textContent = "Executing…";
-  await act(() => api("/api/go", "POST", {}), (r) => `Done: ${r.executed} executed, ${r.deferred} deferred (LinkedIn pacing), ${r.failed} failed.`);
+  await act(() => api("/api/go", "POST", {}), (r) => `Done: ${r.executed} executed, ${r.deferred} deferred, ${r.failed} failed.`);
 });
 $("#instant").addEventListener("change", (e) => act(() => api("/api/settings", "POST", { execute_on_approve: e.target.checked }),
   e.target.checked ? "Each approval now runs immediately." : "Approvals now wait for Go."));

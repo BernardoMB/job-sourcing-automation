@@ -126,3 +126,10 @@ def test_a_reply_is_never_sent_with_times_that_are_no_longer_free(steward):
     d = steward.db.get_draft(d["id"])
     assert d["status"] == "superseded" and "no longer free" in d["status_reason"]
     assert steward.db.query_one("SELECT * FROM outbound WHERE draft_id = ?", (d["id"],)) is None
+
+
+def test_a_booking_only_invites_real_email_addresses():
+    from steward.executor import invitable
+
+    assert invitable(["https://www.linkedin.com/in/ACoAAB/", "ana@example.com", "5215512345678@s.whatsapp.net ",
+                      " Bob@Corp.io "]) == ["ana@example.com", "Bob@Corp.io"]

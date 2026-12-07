@@ -18,7 +18,7 @@ from steward.orchestrator import Steward
 from steward.timeutil import now_iso, tz, utcnow
 from steward.web.app import create_app
 
-from .conftest import run, sandbox_json
+from .conftest import run, run_paced, sandbox_json
 
 FAKE = Path(__file__).with_name("fake_linkedin_toolkit.py")
 
@@ -140,7 +140,7 @@ def test_discard_and_reexecute_from_the_queue(workspace):
             res = client.post(f"/api/drafts/{v['id']}/decision", json={"decision": "approve", "actions": actions},
                               headers=h)
             assert res.status_code == 200, res.text
-        client.post("/api/go", headers=h)
+        run_paced(workspace, [v["id"] for v in li[:2]])  # run by a rule (no Go): deferred until business hours
         keep, drop = li[0]["id"], li[1]["id"]
         q = {x["id"]: x for x in client.get("/api/queue").json()["items"]}
         assert q[keep]["can_reexecute"] and q[keep]["can_discard"] and q[keep]["status"] == "deferred"

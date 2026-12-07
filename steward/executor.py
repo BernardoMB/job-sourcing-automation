@@ -6,13 +6,15 @@
   blindly (it is marked `unknown` for you to check).
 - Re-checks the calendar immediately before booking or accepting; a conflict
   that appeared since drafting sends the message back for a fresh draft.
-- LinkedIn sends are human-paced; sends that are not allowed yet are deferred and
-  retried by the background loop.
+- Pressing Go runs everything right away: business hours, caps and the gap between sends are skipped,
+  because you said go. Only sends nobody pressed Go for (rules you activated) are human-paced; those that
+  are not allowed yet are deferred and retried by the background loop.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -32,6 +34,17 @@ class SlotConflict(RuntimeError):
     pass
 
 
+_EMAIL = re.compile(r"^[^@\s/]+@[^@\s/]+\.[^@\s/]+$")
+_NOT_MAIL = ("@s.whatsapp.net", "@lid", "@g.us", "@c.us")
+
+
+def invitable(attendees: list[str]) -> list[str]:
+    """Only real email addresses get a calendar invitation: a LinkedIn or WhatsApp contact has none (its address is
+    a profile link or a chat id), and Google refuses the whole booking over one invalid attendee."""
+    return [a.strip() for a in attendees or [] if isinstance(a, str) and _EMAIL.match(a.strip())
+            and not a.strip().lower().endswith(_NOT_MAIL)]
+
+
 def idempotency_key(draft_id: int, index: int, action: dict[str, Any]) -> str:
     material = f"{draft_id}|{index}|{action['type']}|{dumps(action['payload'])}"
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
@@ -49,7 +62,7 @@ class Executor:
                 "SELECT * FROM drafts WHERE status IN ('approved', 'edited', 'rejected') ORDER BY id"):
             status = decisions.commit(self.cfg, self.db, self.ledger, draft)
             committed["approved" if status == "queued" else "rejected"] += 1
-        results = await self.run_queue()
+        results = await self.run_queue(force=True)  # you said go: nothing waits for business hours or pacing
         stamp = now_iso()
         self.db.execute("UPDATE drafts SET acknowledged_at = ? WHERE status = 'executed' AND route != 'ask' "
                         "AND acknowledged_at IS NULL", (stamp,))
@@ -57,14 +70,15 @@ class Executor:
         self.db.kv_set("last_go_at", stamp)
         return {"committed": committed, **results}
 
-    async def run_queue(self, include_deferred_only: bool = False) -> dict[str, Any]:
-        """Execute queued drafts and deferred drafts that are due."""
+    async def run_queue(self, include_deferred_only: bool = False, force: bool = False) -> dict[str, Any]:
+        """Execute queued drafts and deferred drafts that are due. `force` (Go): every deferred draft runs now,
+        skipping business hours and pacing."""
         statuses = "('deferred')" if include_deferred_only else "('queued', 'deferred')"
         out = {"executed": 0, "deferred": 0, "failed": 0, "superseded": 0, "details": []}
         for draft in self.db.query(f"SELECT * FROM drafts WHERE status IN {statuses} ORDER BY id"):
-            if draft["status"] == "deferred" and not self._due(draft["id"]):
+            if draft["status"] == "deferred" and not force and not self._due(draft["id"]):
                 continue
-            res = await self.execute_draft(draft["id"])
+            res = await self.execute_draft(draft["id"], force=force)
             out[{"executed": "executed", "deferred": "deferred", "superseded": "superseded"}.get(res["status"], "failed")] += 1
             out["details"].append(res)
         return out
@@ -77,7 +91,7 @@ class Executor:
 
     # -- one draft --------------------------------------------------------------
     async def execute_draft(self, draft_id: int, force: bool = False) -> dict[str, Any]:
-        """Run a draft's actions. `force` (your Execute button) skips LinkedIn's business hours and pacing."""
+        """Run a draft's actions. `force` (Go, or your Execute button) skips business hours and pacing."""
         draft = self.db.get_draft(draft_id)
         if draft is None:
             return {"draft_id": draft_id, "status": "failed", "error": "missing draft"}
@@ -167,7 +181,7 @@ class Executor:
         queued = [o for o in outcomes if o["status"] == "queued"]
         exists = [o for o in outcomes if o["status"] == "exists"]
         what = draft["summary"]
-        how = " (you pressed Execute: business hours and pacing skipped)" if force else ""
+        how = " (you said go: sent right away, business hours and pacing skipped)" if force else ""
         if status == "executed":
             overlaps = sorted({t for o in outcomes for t in (o.get("result") or {}).get("overlaps") or []})
             parts = ([f"done: {', '.join(done)}"] if done else []) + \
@@ -223,7 +237,7 @@ class Executor:
                 titles = ", ".join(c.get("title", "busy") for c in check.get("conflicts", []))
                 raise SlotConflict(f"The slot is no longer free ({titles}); drafting again with fresh availability.")
             return await self.hub.call("calendar", "create_event", {
-                "title": p["title"], "start": p["start"], "end": p["end"], "attendees": p.get("attendees", []),
+                "title": p["title"], "start": p["start"], "end": p["end"], "attendees": invitable(p.get("attendees", [])),
                 "description": p.get("description", ""), "location": p.get("location", ""),
                 "add_video_link": bool(p.get("add_video_link", True)),
             }, capability=self._cap)
