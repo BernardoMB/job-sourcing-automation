@@ -172,16 +172,11 @@ def free_windows(busy: list[dict[str, Any]], window_start: datetime, window_end:
     return out
 
 
-# -- the Availability calendar (time only, every block titled "Busy") -----------------------------------------------
-def merge_busy(blocks: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
-    """Busy time from every calendar as one list: overlapping or touching blocks become one."""
-    out: list[tuple[datetime, datetime]] = []
-    for s, e in sorted((s, e) for s, e in blocks if e > s):
-        if out and s <= out[-1][1]:
-            out[-1] = (out[-1][0], max(out[-1][1], e))
-        else:
-            out.append((s, e))
-    return out
+# -- the Availability calendar (time only, every timed event as a "Busy" block) -----------------------------------------------
+def event_blocks(blocks: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    """One "Busy" block per event, never merged, so an event never disappears into another. Only an event at
+    exactly the same time as another (the same meeting on two calendars) shares its block."""
+    return sorted({(s, e) for s, e in blocks if e > s})
 
 
 def availability_plan(wanted: list[tuple[datetime, datetime]], existing: list[dict[str, Any]]

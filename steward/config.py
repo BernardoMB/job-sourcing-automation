@@ -121,8 +121,8 @@ class CalendarConfig(BaseModel):
     # Every job invitation is confirmed without asking: an emailed one gets an "I will attend" reply, a calendar
     # one is accepted (even over a conflict, which is flagged). Suspicious ones go on the calendar but wait for you.
     confirm_invites: bool = True
-    # Every event of every calendar above is copied to your calendar with this name as "Busy" (time only: no title,
-    # description, place, or guests), so it can be shared to show when you are free. Checked every
+    # Every timed event of every calendar above gets its own "Busy" event on your calendar with this name (time only:
+    # no title, description, place, or guests; all-day events left out), so it can be shared to show when you are free. Checked every
     # availability_sync_minutes, from today through availability_days ahead.
     availability_sync: bool = True
     availability_calendar: str = "Availability"

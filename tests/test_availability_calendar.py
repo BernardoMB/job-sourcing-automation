@@ -1,4 +1,4 @@
-"""Every calendar's busy time copied to the Availability calendar as "Busy" blocks, time only."""
+"""Every timed event of every calendar copied to the Availability calendar as a "Busy" block, time only."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from steward import setup as setup_mod
 from steward.config import load_config
 from steward.mcp_hub import ExecutorCapability, MCPHub
-from steward.scheduling import availability_plan, merge_busy
+from steward.scheduling import availability_plan, event_blocks
 from steward.timeutil import to_iso, utcnow
 
 from .conftest import run, sandbox_json
@@ -18,9 +18,9 @@ def _t(h: int, m: int = 0) -> datetime:
     return datetime(2026, 12, 7, h, m, tzinfo=timezone.utc)
 
 
-def test_merge_busy_joins_overlapping_and_touching_blocks():
-    blocks = [(_t(10), _t(11)), (_t(10, 30), _t(11, 30)), (_t(11, 30), _t(12)), (_t(14), _t(15)), (_t(9), _t(9))]
-    assert merge_busy(blocks) == [(_t(10), _t(12)), (_t(14), _t(15))]
+def test_every_event_keeps_its_own_block():
+    blocks = [(_t(10), _t(11)), (_t(10, 30), _t(11, 30)), (_t(10), _t(11)), (_t(14), _t(15)), (_t(9), _t(9))]
+    assert event_blocks(blocks) == [(_t(10), _t(11)), (_t(10, 30), _t(11, 30)), (_t(14), _t(15))]
 
 
 def test_plan_keeps_matches_adds_missing_and_removes_stale_and_duplicates():
@@ -48,26 +48,40 @@ def test_sync_copies_time_only_follows_changes_and_can_be_turned_off(steward):
     path.write_text(json.dumps({"events": []}), encoding="utf-8")
     base = (utcnow() + timedelta(days=2)).replace(minute=0, second=0, microsecond=0)
     _add_event(steward, "Interview with Acme", base)
-    _add_event(steward, "Dentist", base + timedelta(minutes=30))           # overlaps: one block
-    _add_event(steward, "Free time", base + timedelta(hours=5), transparent=True)  # free: not copied
+    _add_event(steward, "Dentist", base + timedelta(minutes=30))                     # overlaps: its own block
+    _add_event(steward, "Focus", base + timedelta(hours=5), transparent=True)        # marked free: still copied
+    _add_event(steward, "Declined sync", base + timedelta(hours=7), my_response="declined")  # declined: left out
 
     async def sync() -> int:
         async with MCPHub(steward.cfg) as hub:
             return await steward.sync_availability_calendar(hub)
 
-    assert run(sync()) == 1
-    blocks = sandbox_json(steward, "calendar.json")["availability"]
-    assert [(b["title"], b["start"], b["end"]) for b in blocks] == [
-        ("Busy", to_iso(base), to_iso(base + timedelta(minutes=90)))]
-    assert set(blocks[0]) == {"id", "title", "start", "end"}  # no title, description, place or guests
+    def blocks() -> list[tuple[str, str]]:
+        found = sandbox_json(steward, "calendar.json")["availability"]
+        assert all(b["title"] == "Busy" and set(b) == {"id", "title", "start", "end"} for b in found)  # time only
+        return sorted((b["start"], b["end"]) for b in found)
+
+    expected = [(to_iso(base), to_iso(base + timedelta(hours=1))),
+                (to_iso(base + timedelta(minutes=30)), to_iso(base + timedelta(minutes=90))),
+                (to_iso(base + timedelta(hours=5)), to_iso(base + timedelta(hours=6)))]
+    assert run(sync()) == 3
+    assert blocks() == expected
     assert run(sync()) == 0  # nothing changed: nothing rewritten
+
+    # An all-day event gets no block and takes none of the others away.
+    data = json.loads(path.read_text(encoding="utf-8"))
+    day = base.date().isoformat()
+    data["events"].append({"id": "allday", "title": "Vacation", "start": day,
+                           "end": (base.date() + timedelta(days=1)).isoformat(), "all_day": True})
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert run(sync()) == 0
+    assert blocks() == expected
 
     data = json.loads(path.read_text(encoding="utf-8"))
     data["events"] = [e for e in data["events"] if e["title"] != "Dentist"]
     path.write_text(json.dumps(data), encoding="utf-8")
-    assert run(sync()) == 2  # the shorter block replaces the old one
-    blocks = sandbox_json(steward, "calendar.json")["availability"]
-    assert [(b["start"], b["end"]) for b in blocks] == [(to_iso(base), to_iso(base + timedelta(hours=1)))]
+    assert run(sync()) == 1  # the cancelled event's block goes; the others stay
+    assert blocks() == [expected[0], expected[2]]
 
     # Executor only: the reasoning agents can't write to it.
     async def direct():

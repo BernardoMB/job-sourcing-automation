@@ -11,7 +11,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from steward.scheduling import availability_plan, conflicts, evaluate_slot, find_slots, free_windows, merge_busy
+from steward.scheduling import availability_plan, conflicts, evaluate_slot, find_slots, free_windows, event_blocks
 from steward.servers.common import READ_ONLY_REMOTE, WRITE, JsonStore, guarded, make_server, server_config
 from steward.timeutil import parse_iso, to_iso, tz, utcnow
 
@@ -130,8 +130,9 @@ class SandboxCalendar:
     def find_calendar(self, name: str) -> str | None:
         return name if name else None
 
-    def source_busy(self, start: datetime, end: datetime, exclude: str) -> list[tuple[datetime, datetime]]:
-        return [(parse_iso(b["start"]), parse_iso(b["end"])) for b in self.busy(start, end)]
+    def source_events(self, start: datetime, end: datetime, exclude: str) -> list[tuple[datetime, datetime]]:
+        return [(parse_iso(e["start"]), parse_iso(e["end"])) for e in self.list(start, end)
+                if not e.get("all_day") and len(e["start"]) > 10 and e.get("my_response") != "declined"]
 
     def availability_events(self, cal_id: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
         return [e for e in self.store.load().get("availability", [])
@@ -382,20 +383,25 @@ class GoogleCalendar:
             if not token:
                 return None
 
-    def source_busy(self, start: datetime, end: datetime, exclude: str) -> list[tuple[datetime, datetime]]:
-        """Busy time on every calendar that counts (free, declined and cancelled events left out by Google)."""
-        ids = [c for c in self.busy_calendars() if c != exclude]
+    def source_events(self, start: datetime, end: datetime, exclude: str) -> list[tuple[datetime, datetime]]:
+        """The time of every event on every calendar that counts, each one on its own. All-day events are left out
+        (they would cover whole days), and so are cancelled events and invitations you declined."""
         out: list[tuple[datetime, datetime]] = []
-        step = timedelta(days=30)  # Google limits the span of one free/busy query
-        a = start
-        while a < end:
-            b = min(a + step, end)
-            for i in range(0, len(ids), 50):  # and the calendars in one query
-                res = self.svc.freebusy().query(body={"timeMin": to_iso(a), "timeMax": to_iso(b),
-                                                      "items": [{"id": c} for c in ids[i:i + 50]]}).execute()
-                for info in (res.get("calendars") or {}).values():
-                    out += [(parse_iso(x["start"]), parse_iso(x["end"])) for x in info.get("busy", [])]
-            a = b
+        for cal_id in [c for c in self.busy_calendars() if c != exclude]:
+            token = None
+            while True:
+                res = self.svc.events().list(calendarId=cal_id, timeMin=to_iso(start), timeMax=to_iso(end),
+                                             singleEvents=True, maxResults=2500, pageToken=token).execute()
+                for i in res.get("items", []):
+                    s_, e_ = i.get("start") or {}, i.get("end") or {}
+                    me = next((a for a in i.get("attendees") or [] if a.get("self")), None)
+                    if (i.get("status") == "cancelled" or "dateTime" not in s_ or "dateTime" not in e_
+                            or (me and me.get("responseStatus") == "declined")):
+                        continue
+                    out.append((parse_iso(s_["dateTime"]), parse_iso(e_["dateTime"])))
+                token = res.get("nextPageToken")
+                if not token:
+                    break
         return out
 
     def availability_events(self, cal_id: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
@@ -666,16 +672,17 @@ def sync_external_event(
 @mcp.tool(annotations=WRITE)
 @guarded
 def sync_availability(calendar_name: str = "Availability", days: int = 60) -> dict[str, Any]:
-    """Copy the busy time of every calendar onto your calendar called `calendar_name`, from the start of today
-    through `days` ahead: each block titled "Busy", with the time only (no title, description, place, or guests).
-    Blocks that are no longer busy are removed; events you added there yourself are never touched. Executor only."""
+    """Put a "Busy" block on your calendar called `calendar_name` for every event on your other calendars, from the
+    start of today through `days` ahead, with the time only (no title, description, place, or guests). All-day
+    events are left out. Blocks whose event is gone or moved are removed; events you added there yourself are never
+    touched. Executor only."""
     b = backend()
     cal_id = b.find_calendar(calendar_name)
     if not cal_id:
         return {"status": "missing", "calendar": calendar_name}
     start = datetime.now(tz(cfg.profile.timezone)).replace(hour=0, minute=0, second=0, microsecond=0)
     end = start + timedelta(days=max(1, days))
-    wanted = merge_busy(b.source_busy(start, end, cal_id))
+    wanted = event_blocks(b.source_events(start, end, cal_id))
     add, delete = availability_plan(wanted, b.availability_events(cal_id, start, end))
     for event_id in delete:
         b.availability_delete(cal_id, event_id)

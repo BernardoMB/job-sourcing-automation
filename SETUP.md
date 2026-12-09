@@ -424,10 +424,11 @@ Availability calendar (below). Press **Save intervals**; the new intervals apply
 
 ## 11. Availability calendar (Setup → step 11) — on by default
 
-Every **30 minutes** Job Sourcer copies every event from all your calendars (the ones you own or can edit, work
-mirrors included; holiday and birthday calendars left out) onto your Google calendar called **Availability**. Each
-copy is titled **Busy** and has the time only: no title, description, place, guests, or reminders. Overlapping
-events become one block; moved and cancelled events follow; free events and invitations you declined are left out.
+Every **30 minutes** Job Sourcer puts a **Busy** event on your Google calendar called **Availability** for every
+event on your other calendars (the ones you own or can edit, work mirrors included; holiday and birthday calendars
+left out). Each copy has the time only: no title, description, place, guests, or reminders. Every event gets its own
+block, even when events overlap; the same meeting on two calendars at exactly the same time shares one. **All-day
+events are left out**, and so are invitations you declined. Moved and cancelled events follow.
 Anything you add to the Availability calendar yourself is never touched. Share that calendar with anyone who should
 see when you are free. The calendar must already exist in your Google account; if it does not, the Activity log
 says so. Turn the sync off with the switch in Setup step 11 (blocks already copied stay). Settings in
