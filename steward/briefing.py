@@ -163,6 +163,8 @@ def draft_view(cfg: Config, db: Database, d: dict[str, Any]) -> dict[str, Any]:
         "actions": actions,
         "original_actions": loads(d["actions_json"], []),
         "categories": cls.get("categories", []),
+        # A follow-up Job Sourcer wrote itself (a quiet thread, a stale position), not a recruiter's message.
+        "follow_up": bool((loads(event.get("raw_json"), {}) or {}).get("follow_up")),
         "questions": cls.get("questions", []),
         "technologies": cls.get("technologies", []),
         "evidence": evidence.get("items", []),
@@ -200,8 +202,9 @@ def draft_view(cfg: Config, db: Database, d: dict[str, Any]) -> dict[str, Any]:
 
 
 def is_follow_up(view: dict[str, Any]) -> bool:
-    """A follow-up Job Sourcer drafted itself on a quiet thread or a stale position."""
-    return "follow_up" in (view.get("categories") or [])
+    """A follow-up Job Sourcer drafted itself on a quiet thread or a stale position. A recruiter's own message
+    stays in the briefing even when it is itself a follow-up ("just checking in, when are you free?")."""
+    return bool(view.get("follow_up"))
 
 
 def build(cfg: Config, db: Database, meetings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
