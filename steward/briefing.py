@@ -3,6 +3,7 @@
 Sections, in the order you see them:
   High priority            salary, offer stage, missing CV evidence, low confidence
   Needs your decision      everything else that waits for you
+  Follow-ups               nudges on quiet threads and stale positions: their own tab, out of the briefing
   Handled automatically    actions taken under rules you activated (you can override)
   Suggested automation     rules and preferences the learner proposes
   Upcoming meetings        job-search meetings in the next 7 days, with join links
@@ -198,13 +199,21 @@ def draft_view(cfg: Config, db: Database, d: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def is_follow_up(view: dict[str, Any]) -> bool:
+    """A follow-up Job Sourcer drafted itself on a quiet thread or a stale position."""
+    return "follow_up" in (view.get("categories") or [])
+
+
 def build(cfg: Config, db: Database, meetings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     last_go = db.kv_get("last_go_at")
     open_drafts = db.query(f"SELECT * FROM drafts WHERE status IN {OPEN} ORDER BY id")
     views = [draft_view(cfg, db, d) for d in open_drafts]
     views.sort(key=lambda v: (-(v["priority_score"] or 0), v["id"]))
-    high = [v for v in views if v["priority"] == "high"]
-    normal = [v for v in views if v["priority"] != "high"]
+    # Follow-ups Job Sourcer wrote itself (a quiet thread, a stale position) wait in their own tab.
+    follow_ups = [v for v in views if is_follow_up(v)]
+    briefing = [v for v in views if not is_follow_up(v)]
+    high = [v for v in briefing if v["priority"] == "high"]
+    normal = [v for v in briefing if v["priority"] != "high"]
     auto_rows = db.query("SELECT * FROM drafts WHERE status = 'executed' AND route != 'ask' "
                          "AND acknowledged_at IS NULL ORDER BY executed_at DESC")
     handled = [draft_view(cfg, db, d) for d in auto_rows if d["route"] == "auto_approve"]
@@ -246,7 +255,8 @@ def build(cfg: Config, db: Database, meetings: list[dict[str, Any]] | None = Non
         "last_cycle": last_cycle,
         "counts": {
             "waiting": len(views),
-            "undecided": sum(1 for v in views if v["status"] == "pending"),
+            "undecided": sum(1 for v in briefing if v["status"] == "pending"),
+            "follow_ups": sum(1 for v in follow_ups if v["status"] == "pending"),
             "staged": staged,
             "high_priority": len(high),
             "handled_automatically": len(handled),
@@ -261,6 +271,7 @@ def build(cfg: Config, db: Database, meetings: list[dict[str, Any]] | None = Non
         },
         "high_priority": high,
         "needs_decision": normal,
+        "follow_ups": follow_ups,
         "handled_automatically": handled,
         "handled_silently": silent,
         "in_flight": in_flight,

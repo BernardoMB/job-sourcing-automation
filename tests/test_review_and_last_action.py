@@ -96,6 +96,13 @@ def test_review_follows_up_only_where_nothing_is_pending(steward):
         assert d["status"] == "pending" and d["route"] == "ask"  # a decision item, nothing sent
         assert "still open" in d["actions_json"] and "update" in d["actions_json"]
 
+    # They wait in the Follow-ups tab, out of the briefing.
+    b = briefing.build(steward.cfg, steward.db)
+    tab = {v["id"] for v in b["follow_ups"]}
+    assert {x["draft_id"] for x in res["drafted"]} <= tab
+    assert not tab & {v["id"] for v in b["high_priority"] + b["needs_decision"]}
+    assert b["counts"]["follow_ups"] == len(tab) and b["counts"]["undecided"] == 0
+
     # Running it again adds nothing: the follow-ups are now waiting for you.
     again = run(steward.review_positions())
     assert again["drafted"] == []

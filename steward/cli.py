@@ -307,6 +307,10 @@ def brief(full: bool = typer.Option(False, "--full", help="Show full messages an
         console.rule("Needs your decision")
         for v in b["needs_decision"]:
             console.print(_render_item(v, full))
+    if b["follow_ups"]:
+        console.rule("Follow-ups on quiet threads")
+        for v in b["follow_ups"]:
+            console.print(_render_item(v, full))
     if b["handled_automatically"] or b["handled_silently"]:
         console.rule("[green]Handled automatically")
         for v in b["handled_automatically"]:
@@ -464,7 +468,7 @@ def review() -> None:
     """Go through every waiting decision in one sitting, then say go."""
     c, db, ledger = _db_ledger()
     b = briefing_mod.build(c, db)
-    items = [v for v in b["high_priority"] + b["needs_decision"] if v["status"] == "pending"]
+    items = [v for v in b["high_priority"] + b["needs_decision"] + b["follow_ups"] if v["status"] == "pending"]
     if not items and not b["suggestions"]:
         console.print("Nothing waiting for you.")
     for v in items:

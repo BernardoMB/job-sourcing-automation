@@ -246,6 +246,7 @@ tr.detail td { background: var(--bg); }
   </div>
   <nav class="tabs" id="tabs">
     <button data-tab="brief" class="on">Briefing <span class="badge hidden" id="badge"></span></button>
+    <button data-tab="followups">Follow-ups <span class="badge hidden" id="fuBadge"></span></button>
     <button data-tab="tasks">Tasks <span class="badge hidden" id="taskBadge"></span></button>
     <button data-tab="queue">Queue <span class="badge hidden" id="queueBadge"></span></button>
     <button data-tab="history">Decisions</button>
@@ -260,6 +261,7 @@ tr.detail td { background: var(--bg); }
   <div id="pauseBanner" class="banner hidden" style="background:var(--warn-soft);color:var(--warn)"></div>
   <div id="liveBanner" class="banner hidden"><span id="liveText"></span><button class="btn small" id="liveShow">Show</button></div>
   <section id="tab-brief"></section>
+  <section id="tab-followups" class="hidden"></section>
   <section id="tab-tasks" class="hidden"></section>
   <section id="tab-queue" class="hidden"></section>
   <section id="tab-history" class="hidden"></section>
@@ -387,12 +389,13 @@ function dataTable(host, cfg) {
 async function refresh(force) {
   if (!force && isEditing()) return;
   B = await api("/api/briefing");
-  const ids = new Set([...B.high_priority, ...B.needs_decision].map(v => v.id));
+  const ids = new Set([...B.high_priority, ...B.needs_decision, ...B.follow_ups].map(v => v.id));
   if (knownIds) ids.forEach(id => { if (!knownIds.has(id)) freshIds.add(id); });
   knownIds = ids;
   renderHeader();
   $("#liveBanner").classList.add("hidden");
   if (tab === "brief") renderBrief();
+  if (tab === "followups") renderFollowUps();
   if (tab === "pipeline") renderPipeline();
   if (tab === "rules") renderRules();
   if (tab === "history") renderHistory();
@@ -424,6 +427,9 @@ function renderHeader() {
   $("#instant").checked = !!B.settings.execute_on_approve;
   const badge = $("#badge");
   badge.textContent = c.undecided; badge.classList.toggle("hidden", !c.undecided);
+  const fb = $("#fuBadge");
+  fb.textContent = c.follow_ups; fb.classList.toggle("hidden", !c.follow_ups);
+  fb.title = `${c.follow_ups || 0} follow-up(s) on quiet threads waiting for your decision`;
   const tb = $("#taskBadge"), tn = (c.tasks_open || 0) + (c.tasks_suggested || 0);
   tb.textContent = tn; tb.classList.toggle("hidden", !tn);
   const qb = $("#queueBadge"), qn = (c.staged || 0) + (c.in_flight || 0);
@@ -777,8 +783,8 @@ document.addEventListener("toggle", (ev) => {  // toggle does not bubble: listen
   if (d.open) openDecisions.add(id); else openDecisions.delete(id);
   saveOpenDecisions();
 }, true);
-function setAllDecisions(open) {
-  document.querySelectorAll("#tab-brief details.dcard").forEach(d => { d.open = open; });
+function setAllDecisions(open, where = "#tab-brief") {
+  document.querySelectorAll(`${where} details.dcard`).forEach(d => { d.open = open; });
 }
 function briefFilter(items) {
   const q = BF.q.trim().toLowerCase();
@@ -906,19 +912,31 @@ function renderBrief() {
     BF.sort = cur === kind && dir === "desc" ? `${kind}_asc` : `${kind}_desc`;
     store.set("briefFilters", BF); renderBrief();
   }));
-  const live = new Set([...B.high_priority, ...B.needs_decision].map(v => v.id));  // forget panels that are gone
+  const live = new Set([...B.high_priority, ...B.needs_decision, ...B.follow_ups].map(v => v.id));  // forget panels that are gone
   if ([...openDecisions].some(id => !live.has(id))) { [...openDecisions].forEach(id => live.has(id) || openDecisions.delete(id)); saveOpenDecisions(); }
   setTimeout(() => freshIds.clear(), 15000);
+}
+function renderFollowUps() {
+  const items = B.follow_ups;
+  const host = $("#tab-followups");
+  host.innerHTML = `
+    <div class="card"><b>Follow-ups on quiet threads</b><div class="meta">Messages Job Sourcer wrote to recruiters who went quiet after your last message, or to ask for an update on a stale position. They wait here, out of your briefing. Approve the ones worth sending; reject the rest.</div></div>
+    ${!B.follow_ups.length ? `<div class="empty">No follow-ups waiting.</div>` : `
+    <div class="dtools"><button class="btn small" id="fexpand">▼ Expand all</button><button class="btn small" id="fcollapse">▶ Collapse all</button></div>
+    ${section("🔁 Follow-ups", items, draftCard)}`}`;
+  const ex = $("#fexpand"), co = $("#fcollapse");
+  if (ex) ex.addEventListener("click", () => setAllDecisions(true, "#tab-followups"));
+  if (co) co.addEventListener("click", () => setAllDecisions(false, "#tab-followups"));
 }
 function reviewCard() {
   const r = review.result;
   const list = (xs, f) => xs.length ? `<ul class="reviewlist">${xs.map(f).join("")}</ul>` : "";
-  const res = !r ? "" : `<div class="meta"><b>${r.drafted.length}</b> follow-up${r.drafted.length === 1 ? "" : "s"} added to your briefing for your decision.</div>
+  const res = !r ? "" : `<div class="meta"><b>${r.drafted.length}</b> follow-up${r.drafted.length === 1 ? "" : "s"} added to the Follow-ups tab for your decision.</div>
     ${list(r.drafted, x => `<li>✉️ ${esc(x.position)}</li>`)}
     ${r.skipped.length ? `<details><summary class="meta">${r.skipped.length} position${r.skipped.length === 1 ? "" : "s"} left alone</summary>${list(r.skipped, x => `<li><b>${esc(x.position)}</b><div class="meta">${esc(x.reason)}</div></li>`)}</details>` : ""}`;
   const days = B.pipeline.stale_days;
   return `<div class="card review"><div class="row"><button class="btn primary" id="reviewBtn" ${review.running ? "disabled" : ""}>${review.running ? "Reviewing your positions…" : "🔁 Follow up on stale positions"}</button></div>
-    <div class="meta">Checks every position with no contact for ${days} day${days === 1 ? "" : "s"} or more. If it is not closed, you were not turned down, no meeting or invitation for it is on your calendar, and nothing is waiting for you, a message asking the recruiter for an update and whether the position is still open goes to your briefing for your decision.</div>${res}</div>`;
+    <div class="meta">Checks every position with no contact for ${days} day${days === 1 ? "" : "s"} or more. If it is not closed, you were not turned down, no meeting or invitation for it is on your calendar, and nothing is waiting for you, a message asking the recruiter for an update and whether the position is still open goes to the Follow-ups tab for your decision.</div>${res}</div>`;
 }
 document.addEventListener("click", async (ev) => {
   if (!ev.target.closest("#reviewBtn") || review.running) return;
@@ -926,12 +944,12 @@ document.addEventListener("click", async (ev) => {
   try {
     review.result = await api("/api/review-positions", "POST", {});
     review.result.drafted.forEach(x => freshIds.add(x.draft_id));
-    toast(review.result.drafted.length ? `${review.result.drafted.length} follow-up(s) are waiting for your decision.` : "No position needs a follow-up right now.");
+    toast(review.result.drafted.length ? `${review.result.drafted.length} follow-up(s) are waiting in the Follow-ups tab.` : "No position needs a follow-up right now.");
   } catch (e) { toast("Error: " + e.message, 8000); }
   review.running = false;
   await refresh(true);
 });
-const findDraft = (id) => [...B.high_priority, ...B.needs_decision, ...B.handled_automatically].find(v => v.id === id);
+const findDraft = (id) => [...B.high_priority, ...B.needs_decision, ...B.follow_ups, ...B.handled_automatically].find(v => v.id === id);
 document.addEventListener("input", (ev) => { if (ev.target.closest(".action, .dontask, .override, .steer, .teach, .taskform")) dirty = true; });
 document.addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-task]");
@@ -1564,7 +1582,7 @@ $("#alertsBtn").addEventListener("click", async () => {
 const savedTab = store.get("tab", "brief");
 if (savedTab !== "brief") { const b = document.querySelector(`#tabs button[data-tab="${savedTab}"]`); if (b) b.click(); }
 refresh(true).then(startStream);
-setInterval(() => { if (tab === "brief") refresh(); }, 60000);
+setInterval(() => { if (tab === "brief" || tab === "followups") refresh(); }, 60000);
 </script>
 </body>
 </html>
