@@ -33,6 +33,12 @@ from steward.llm.base import LLMError, LLMRefusal, LLMUnavailable, extract_json
 _KEEP_ENV = {"CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR"}
 
 
+# An expired sign-in says it "reached its time limit": these are checked before the usage limit.
+_SIGN_IN = ("failed to authenticate", "claude auth login", "setup-token", "cannot be renewed")
+SIGN_IN_AGAIN = ("Claude Code is not signed in, or its sign-in has expired. Open a terminal, run `claude auth login` "
+                 "and choose your Claude account.")
+
+
 # Job Sourcer's server runs without a console, so Windows would open a new, empty console window
 # (titled "claude") for every Claude Code call. Its output is captured anyway: start it hidden.
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -136,12 +142,13 @@ class ClaudeCodeLLM:
         text = str(data.get("result") or proc.stdout or proc.stderr or "")
         if not data or data.get("is_error") or data.get("subtype", "success") != "success":
             low = text.lower()
+            if any(w in low for w in _SIGN_IN):
+                raise LLMUnavailable(SIGN_IN_AGAIN, datetime.now(timezone.utc) + timedelta(minutes=10), sign_in=True)
             if "limit" in low and any(w in low for w in ("usage", "reached", "hit", "resets")):
                 retry = _reset_time(text) or datetime.now(timezone.utc) + timedelta(minutes=30)
                 raise LLMUnavailable(f"Your Claude plan's usage limit is reached: {text.strip()[:200]}", retry)
             if any(w in low for w in ("/login", "not logged in", "log in", "invalid api key", "oauth", "authentication")):
-                raise LLMUnavailable("Claude Code is not signed in. Open a terminal, run `claude`, type /login and "
-                                     "choose your Claude account.", datetime.now(timezone.utc) + timedelta(minutes=10))
+                raise LLMUnavailable(SIGN_IN_AGAIN, datetime.now(timezone.utc) + timedelta(minutes=10), sign_in=True)
             if "refus" in low or data.get("stop_reason") == "refusal":
                 raise LLMRefusal(f"Claude declined this {purpose} request")
             if "overloaded" in low or "529" in low or "network" in low or "connection" in low:

@@ -29,6 +29,7 @@ from steward.db import Database, dumps, loads
 from steward.executor import Executor
 from steward.ledger import Ledger
 from steward.llm import LLMError, LLMRefusal, LLMUnavailable, get_llm
+from steward.llm.schemas import CRITIQUE_SCHEMA
 from steward.mcp_hub import ExecutorCapability, IntegrationDisabled, MCPHub, MCPToolError
 from steward.taxonomy import ACTIVE_STAGES, CLOSED_STAGES, STAGES, risk_of
 from steward.timeutil import days_between, fmt_local, fmt_range, now_iso, parse_iso, to_iso, tz, utcnow
@@ -1026,8 +1027,24 @@ class Steward:
 
     def _pause_llm(self, exc: LLMUnavailable, errors: list[str]) -> None:
         until = exc.retry_at or (utcnow() + timedelta(minutes=15))
-        self.db.kv_set("llm_paused", {"until": to_iso(until), "reason": str(exc)[:300]})
+        self.db.kv_set("llm_paused", {"until": to_iso(until), "reason": str(exc)[:300], "sign_in": exc.sign_in})
         errors.append(f"Claude unavailable until {fmt_local(until, self.cfg.profile.timezone)}: {exc}")
+
+    async def test_llm(self) -> dict[str, Any]:
+        """One small real request to Claude. An answer ends the pause, so queued messages are drafted on the next
+        check; a limit or sign-in problem updates what the pause says."""
+        try:
+            out = await asyncio.to_thread(
+                lambda: self.llm.json("critique", "Reply with the JSON object requested.",
+                                      "Score this reply: 'Thanks, Tuesday 3pm works.'", CRITIQUE_SCHEMA,
+                                      {"draft": {"confidence": 0.9}, "classification": {}}))
+        except LLMUnavailable as exc:
+            self._pause_llm(exc, [])
+            return {"ok": False, "detail": str(exc)}
+        except Exception as exc:  # noqa: BLE001 - shown to you; the pause stays as it was
+            return {"ok": False, "detail": str(exc)}
+        self.db.kv_set("llm_paused", None)
+        return {"ok": True, "detail": f"{self.llm.name} answered (verdict: {out.get('verdict')})"}
 
     async def process_pending(self, hub: MCPHub, errors: list[str]) -> tuple[int, int]:
         processed = auto = 0

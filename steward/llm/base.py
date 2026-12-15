@@ -20,9 +20,10 @@ class LLMUnavailable(LLMError):
     Nothing is lost: messages stay queued and are processed once `retry_at` passes.
     """
 
-    def __init__(self, message: str, retry_at: datetime | None = None):
+    def __init__(self, message: str, retry_at: datetime | None = None, sign_in: bool = False):
         super().__init__(message)
         self.retry_at = retry_at
+        self.sign_in = sign_in  # waiting does not help: you have to sign in again
 
 
 class LLM(Protocol):

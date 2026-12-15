@@ -39,7 +39,6 @@ from steward import tasks as tasks_mod
 from steward.llm import LLMError
 from steward.config import Config
 from steward.db import loads
-from steward.llm.schemas import CRITIQUE_SCHEMA
 from steward.mcp_hub import MCPHub, MCPToolError
 from steward.notify import upcoming
 from steward.orchestrator import Steward
@@ -627,14 +626,9 @@ def create_app(cfg: Config, watch: bool = True, tick: int | None = None) -> Fast
                  "linkedin": ("upstream_tools", {"refresh": True}), "whatsapp": ("health", {}),
                  "workcal": ("status", {})}
         if name == "llm":
-            try:
-                out = await asyncio.to_thread(steward.llm.json, "critique", "Reply with the JSON object requested.",
-                                              "Score this reply: 'Thanks, Tuesday 3pm works.'",
-                                              CRITIQUE_SCHEMA, {
-                                                  "draft": {"confidence": 0.9}, "classification": {}})
-                return {"ok": True, "detail": f"{steward.llm.name} answered (verdict: {out.get('verdict')})"}
-            except Exception as exc:  # noqa: BLE001
-                return {"ok": False, "detail": str(exc)}
+            result = await steward.test_llm()  # an answer also ends a pause: the alert goes away
+            bump("llm")
+            return result
         if name not in tools:
             raise HTTPException(404, "unknown integration")
         tool, args = tools[name]

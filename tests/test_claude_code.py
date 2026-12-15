@@ -69,6 +69,13 @@ def test_usage_limit_and_login_errors_pause_instead_of_failing(fake_claude):
                     "result": "Invalid API key · Please run /login"})
     with pytest.raises(LLMUnavailable, match="not signed in"):
         llm.json("classify", "S", "U", {})
+    # An expired sign-in mentions a "time limit": it is not the plan's usage limit.
+    replies.append({"type": "result", "subtype": "success", "is_error": True,
+                    "result": "Failed to authenticate: this login reached its time limit and cannot be renewed. Run "
+                              "`claude auth login` to sign in again, or use `claude setup-token`"})
+    with pytest.raises(LLMUnavailable, match="claude auth login") as exc:
+        llm.json("classify", "S", "U", {})
+    assert exc.value.sign_in and "usage limit" not in str(exc.value)
     replies.append({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "boom"})
     with pytest.raises(LLMError):
         llm.json("classify", "S", "U", {})
@@ -106,3 +113,33 @@ def test_queue_waits_for_the_reset_without_losing_messages(steward):
     steward._llm = None
     steward.cfg.llm.provider = "offline"
     assert run(steward.cycle(force=True))["processed"] == 12  # incl. the WhatsApp recruiter and the personal chat
+
+
+def test_reconnect_clears_the_pause_only_when_claude_answers(workspace):
+    from fastapi.testclient import TestClient
+
+    from steward.config import load_config
+    from steward.web.app import create_app
+
+    class Expired(_LimitedLLM):
+        def json(self, *args, **kw):
+            raise LLMUnavailable("Sign in again", utcnow() + timedelta(minutes=10), sign_in=True)
+
+    class Working(_LimitedLLM):
+        def json(self, *args, **kw):
+            return {"verdict": "pass"}
+
+    app = create_app(load_config(workspace), watch=False)
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client, pytest.MonkeyPatch.context() as mp:
+        h = {"X-Steward-Token": client.get("/").text.split('const TOKEN = "')[1].split('"')[0]}
+
+        def press(llm):
+            mp.setattr("steward.orchestrator.Steward.llm", llm)
+            return client.post("/api/setup/probe/llm", headers=h).json()
+
+        def paused():
+            return client.get("/api/briefing").json()["llm"]["paused"]
+
+        assert not press(_LimitedLLM())["ok"] and "usage limit" in paused()["reason"] and not paused()["sign_in"]
+        assert not press(Expired())["ok"] and paused()["sign_in"]  # the alert says what is wrong now
+        assert press(Working())["ok"] and paused() is None

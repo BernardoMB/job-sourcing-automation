@@ -258,7 +258,7 @@ tr.detail td { background: var(--bg); }
   </nav>
 </header>
 <main>
-  <div id="pauseBanner" class="banner hidden" style="background:var(--warn-soft);color:var(--warn)"></div>
+  <div id="pauseBanner" class="banner hidden" role="status" style="background:var(--warn-soft);color:var(--warn)"><span id="pauseText" style="flex:1;min-width:240px"></span><button class="btn small" id="reconnectBtn" title="Test the connection to Claude; if it answers, this alert goes away">Reconnect</button></div>
   <div id="liveBanner" class="banner hidden"><span id="liveText"></span><button class="btn small" id="liveShow">Show</button></div>
   <section id="tab-brief"></section>
   <section id="tab-followups" class="hidden"></section>
@@ -416,7 +416,9 @@ function renderHeader() {
   const paused = B.llm.paused;
   const pb = $("#pauseBanner");
   pb.classList.toggle("hidden", !paused);
-  if (paused) pb.textContent = `⏸ Claude is paused until ${new Date(paused.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}: ${paused.reason} New messages are still collected and will be drafted automatically after that.`;
+  if (paused) $("#pauseText").textContent = paused.sign_in
+    ? `⏸ Claude needs you to sign in again. ${paused.reason} Then press Reconnect. New messages are still collected and will be drafted once Claude is connected.`
+    : `⏸ Claude is paused until ${new Date(paused.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}: ${paused.reason} New messages are still collected and will be drafted automatically after that.`;
   const go = $("#goBtn");
   // Only what Go actually runs: decisions pending confirmation, queued items, deferred items whose time has come.
   const ready = c.ready_to_go || 0;
@@ -1565,6 +1567,15 @@ $("#pollBtn").addEventListener("click", async () => {
   const b = $("#pollBtn"); b.disabled = true; b.textContent = "Checking…";
   await act(() => api("/api/poll", "POST", {}), (r) => `Checked: ${r.processed} new item(s), ${r.auto_executed} handled automatically.`);
   b.disabled = false; b.textContent = "Check now";
+});
+$("#reconnectBtn").addEventListener("click", async () => {
+  const b = $("#reconnectBtn"); b.disabled = true; b.textContent = "Testing…";
+  try {
+    const r = await api("/api/setup/probe/llm", "POST", {});
+    toast(r.ok ? "Claude is connected. Waiting messages are drafted on the next check." : "Still not connected: " + r.detail, 8000);
+    B = await api("/api/briefing"); renderHeader();  // only the header: text you are editing stays
+  } catch (e) { toast("Error: " + e.message, 7000); }
+  b.disabled = false; b.textContent = "Reconnect";
 });
 $("#goBtn").addEventListener("click", async () => {
   const c = B.counts;
