@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from steward.config import Config
+from steward.modality import modality_in
 from steward.timeutil import fmt_local, parse_iso, to_iso, tz
 from steward.vocab import find_technologies
 
@@ -209,6 +210,7 @@ class OfflineLLM:
             "recruiter_name": caller.group(1) if caller else ev.get("sender_name", ""),
             "phone_number": phone.group(0).strip() if phone else "",
             "location": "",
+            "modality": modality_in(ev.get("body_text", "")) if recruiter else "",
             "salary": pay.group(0).strip() if pay else "",
             "categories": categories,
             "primary_category": primary,

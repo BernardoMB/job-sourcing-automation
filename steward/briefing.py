@@ -21,6 +21,7 @@ from steward import work_queue
 from steward.agents.router import calibration
 from steward.config import Config
 from steward.db import Database, loads
+from steward.modality import modality_in
 from steward.rules import rule_view
 from steward.taxonomy import STAGES, TIER_LABELS, stage_label
 from steward.timeutil import ago, fmt_local, parse_iso, tz, utcnow
@@ -94,11 +95,11 @@ def with_last_names(text: str, people: list[str]) -> str:
 
 def facts(db: Database, d: dict[str, Any], cls: dict[str, Any], event: dict[str, Any],
           opp: dict[str, Any] | None, people: list[str] | None = None) -> dict[str, str]:
-    """Company, sender, position, salary and company location for a decision item's pills. Salary and location
-    fall back to what earlier messages about the same opportunity said."""
+    """Company, sender, position, salary, company location and job modality for a decision item's pills. Salary,
+    location and modality fall back to what earlier messages about the same opportunity said."""
     opp = opp or {}
     earlier: list[dict[str, Any]] = []
-    if d.get("opportunity_id") and (not cls.get("salary") or not cls.get("location")):
+    if d.get("opportunity_id") and not all(cls.get(k) for k in ("salary", "location", "modality")):
         for row in db.query("SELECT analysis_json FROM drafts WHERE opportunity_id = ? AND id != ? ORDER BY id DESC",
                             (d["opportunity_id"], d["id"])):
             earlier.append((loads(row["analysis_json"], {}) or {}).get("classification", {}) or {})
@@ -114,7 +115,29 @@ def facts(db: Database, d: dict[str, Any], cls: dict[str, Any], event: dict[str,
         "salary": first(cls.get("salary"), *(c.get("salary") for c in earlier)),
         "location": first(*(_place(x) for x in (cls.get("location"), opp.get("location"),
                                                 *(c.get("location") for c in earlier)))),
+        "modality": _modality(db, d, cls, event, earlier),
     }
+
+
+def _modality(db: Database, d: dict[str, Any], cls: dict[str, Any], event: dict[str, Any],
+              earlier: list[dict[str, Any]]) -> str:
+    """remote, hybrid, onsite, or "" when nobody stated it: what the classifier read, else the words of this
+    message, else those of earlier messages in the conversation (newest first)."""
+    known = next((c["modality"] for c in (cls, *earlier) if c.get("modality")), "")
+    if known:
+        return known
+    texts = [cls.get("role"), cls.get("location"), event.get("subject"), event.get("body_text")]
+    found = next((m for m in map(modality_in, texts) if m), "")
+    if found:
+        return found
+    for row in db.query(
+            "SELECT subject, body_text FROM events WHERE id != ? AND ((thread_key = ? AND thread_key != '') OR "
+            "(opportunity_id IS NOT NULL AND opportunity_id = ?)) ORDER BY id DESC LIMIT 30",
+            (d.get("event_id") or 0, event.get("thread_key") or "", d.get("opportunity_id"))):
+        found = modality_in(row["subject"]) or modality_in(row["body_text"])
+        if found:
+            return found
+    return ""
 
 
 def draft_view(cfg: Config, db: Database, d: dict[str, Any]) -> dict[str, Any]:

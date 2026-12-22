@@ -42,6 +42,8 @@ new_opportunity, rejection, or none).
 - summary and recruiter_name: name people by first and last name whenever <from>, a signature, or \
 <thread_history> gives the last name (summaries are read by the candidate, not sent; replies keep first names).
 - location: where the hiring company is based (city, country), not the work arrangement; never "Remote".
+- modality: the role's work arrangement as stated in the message or thread: remote, hybrid (some days in the \
+office), or onsite. Not how an interview takes place, and never the candidate's own preference. Empty when not stated.
 - salary: the pay the sender states or the thread has agreed for the role, as written, with currency and period \
 (e.g. "4,000 USD net/month", "$140k-160k/year"). Never a figure the candidate keeps private.
 - Use empty strings for unknown company, role, recruiter_name, phone_number, location, salary, or meeting_link.

@@ -40,6 +40,7 @@ CLASSIFY_SCHEMA = obj(
         "recruiter_name": STR,
         "phone_number": STR,
         "location": STR,
+        "modality": {"type": "string", "enum": ["", "remote", "hybrid", "onsite"]},
         "salary": STR,
         "categories": arr(CATEGORY),
         "primary_category": CATEGORY,

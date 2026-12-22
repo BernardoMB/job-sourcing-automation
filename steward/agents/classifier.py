@@ -54,6 +54,7 @@ def normalize(raw: dict[str, Any], cfg_tz: str) -> dict[str, Any]:
         "recruiter_name": str(raw.get("recruiter_name", "")).strip(),
         "phone_number": str(raw.get("phone_number", "")).strip(),
         "location": str(raw.get("location", "")).strip(),
+        "modality": raw.get("modality") if raw.get("modality") in ("remote", "hybrid", "onsite") else "",
         "salary": str(raw.get("salary", "")).strip()[:120],
         "categories": cats,
         "primary_category": primary,
