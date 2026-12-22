@@ -2,6 +2,7 @@
 profile:
   name: Bernardo Mondragón Brozon
   email: bmondragonbrozon@gmail.com
+  phone: ''
   timezone: America/Mexico_City
   headline: Forward Deployed Engineer | Tech Lead | Data Science | Agentic Developer
   linkedin_url: https://www.linkedin.com/in/bernardo-mondragon/
@@ -83,11 +84,17 @@ mail:
 calendar:
   backend: google
   calendar_id: primary
+  busy_calendars:
+  - all
   credentials_file: secrets/google_credentials.json
   token_file: secrets/google_token.json
   poll_minutes: 5
   invite_lookahead_days: 21
   confirm_invites: true
+  availability_sync: true
+  availability_calendar: Availability
+  availability_sync_minutes: 30
+  availability_days: 60
   server: null
 scheduling:
   working_days:
@@ -102,6 +109,7 @@ scheduling:
   default_duration_minutes: 30
   min_notice_hours: 18
   lookahead_days: 10
+  availability_business_days: 10
   email_availability_days: 14
   max_slots: 3
   avoid: []
