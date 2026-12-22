@@ -34,6 +34,7 @@ CLASSIFY_SCHEMA = obj(
     {
         "is_recruiter_related": BOOL,
         "needs_reply": BOOL,
+        "title": STR,
         "summary": STR,
         "company": STR,
         "role": STR,

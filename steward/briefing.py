@@ -140,6 +140,47 @@ def _modality(db: Database, d: dict[str, Any], cls: dict[str, Any], event: dict[
     return ""
 
 
+_TITLE_MAX = 70
+# A title for items whose message was read before titles existed (or without Claude), from its categories.
+_TITLES = {
+    "offer": "Sent you an offer", "negotiation": "Negotiating the terms", "rejection": "Not moving forward",
+    "role_pitch": "New role", "interview_request": "Proposes a time to talk", "calendar_invite": "Invites you to a meeting",
+    "meeting_change": "Meeting changed", "call_notification": "Called you",
+    "availability_request": "Asks for your availability", "salary_question": "Asks about your salary expectations",
+    "relocation_question": "Asks about relocation or on-site work", "work_authorization": "Asks about your work authorization",
+    "notice_period": "Asks when you can start", "tech_question": "Asks about your skills",
+    "experience_question": "Asks about your experience", "references_background": "Asks for references or documents",
+    "status_update": "Update on the process", "logistics": "Interview logistics",
+}
+
+
+def card_title(d: dict[str, Any], cls: dict[str, Any], event: dict[str, Any], tz_name: str) -> str:
+    """The short title of a decision item: what they want or what happened. The company, person, position and the
+    rest are pills right above it, so they are not repeated here; the full summary is inside the card."""
+    raw = loads(event.get("raw_json"), {}) or {}
+    cats = [c for c in cls.get("categories", []) or [] if c in _TITLES]
+    subject = re.sub(r"^((re|fwd?|rv)\s*:\s*)+", "", (event.get("subject") or "").strip(), flags=re.I)
+    if raw.get("review"):
+        title = "Ask if the position is still open"
+    elif raw.get("follow_up"):
+        sent = parse_iso((raw.get("last_outbound") or {}).get("sent_at"))
+        title = "No reply" + (f" since {sent.astimezone(tz(tz_name)).strftime('%b')} {sent.astimezone(tz(tz_name)).day}"
+                              if sent else " since your last message")
+    elif cls.get("title"):
+        title = cls["title"]
+    elif raw.get("change") and subject:
+        title = subject  # "Cancelled: Technical interview"
+    elif cats:
+        cats.sort(key=lambda c: c != "role_pitch")  # the new role first, then what they ask, in the order read
+        title = _TITLES[cats[0]]
+        if len(cats) > 1:
+            title += ", " + _TITLES[cats[1]][0].lower() + _TITLES[cats[1]][1:]
+    else:
+        title = subject or d.get("summary") or "Message"
+    title = " ".join(title.split()).rstrip(".")
+    return title if len(title) <= _TITLE_MAX else title[:_TITLE_MAX].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
+
+
 def draft_view(cfg: Config, db: Database, d: dict[str, Any]) -> dict[str, Any]:
     event = db.get_event(d["event_id"]) or {}
     analysis = loads(d["analysis_json"], {}) or {}
@@ -156,6 +197,7 @@ def draft_view(cfg: Config, db: Database, d: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": d["id"],
         "channel": d["channel"],
+        "title": with_last_names(card_title(d, cls, event, cfg.profile.timezone), people),
         "summary": with_last_names(d["summary"], people),
         "status": d["status"],
         "status_reason": d.get("status_reason"),

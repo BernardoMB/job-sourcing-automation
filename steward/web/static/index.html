@@ -149,6 +149,9 @@ details.dcard > summary.dhead { list-style: none; display: flex; gap: 10px; alig
 details.dcard > summary.dhead::-webkit-details-marker { display: none; }
 .dhead .arrow { flex: none; width: 24px; height: 24px; margin-top: 1px; border-radius: 6px; display: grid; place-items: center;
   font-size: 11px; color: var(--muted); background: var(--bg); transition: transform .15s ease; }
+.dhead .card-head { align-items: center; }
+.dhead .card-head h3 { flex: 0 1 auto; }
+.fullsum { margin: 0 0 8px; }
 .dhead:hover .arrow { color: var(--ink); }
 details.dcard[open] > summary .arrow { transform: rotate(90deg); }
 .dhead .dsum { flex: 1; min-width: 0; }
@@ -686,21 +689,23 @@ function draftCard(v) {
     : "Nothing to send: press Done to close this item, or tell Job Sourcer below what to write.";
   const actions = v.actions.length ? v.actions.map((a, i) => actionEditor(v, a, i)).join("") : `<div class="empty">${esc(empty)}</div>`;
   const fix = `${calendarDown ? `<button class="btn primary small" data-do="reconnect">Reconnect Google Calendar</button>` : ""}${failed || calendarDown ? `<button class="btn small" data-do="retry">Try again</button>` : ""}`;
+  const approve = `<button class="btn ${calendarDown ? "" : "primary "}small" data-do="approve">${v.actions.length ? "Approve" : "Done"}</button>`;
   const buttons = decided
     ? `${decidedState(v)}<span class="meta">${waitsForGo(v) ? "Nothing is sent until you press Go at the top of the page." : ""}</span><button class="btn small" data-do="reset">Undo</button>`
     : failed ? `${fix}<button class="btn small danger" data-do="reject">Reject</button>`
-    : `${fix}<button class="btn ${calendarDown ? "" : "primary "}small" data-do="approve">${v.actions.length ? "Approve" : "Done"}</button>
+    : `${fix}${approve}
        <button class="btn small danger" data-do="reject">Reject</button>
        ${v.actions.length ? `<button class="btn small" data-do="dontask">Don't ask again…</button>` : ""}`;
-  const state = decided ? decidedState(v) : "";
+  const state = decided ? decidedState(v) : failed ? "" : approve;  // next to the title: no need to open the card
   return `<article class="card ${v.priority === "high" ? "high" : ""} ${decided ? "decided" : ""} ${freshIds.has(v.id) ? "fresh" : ""}" data-id="${v.id}">
     <details class="dcard" data-dcard="${v.id}" ${openDecisions.has(v.id) ? "open" : ""}>
     <summary class="dhead" title="Show or hide the details"><span class="arrow" aria-hidden="true">▶</span><div class="dsum">
       <div class="dtop">${factPills(v)}${contactWhen(v)}</div>
-      <div class="card-head"><span class="chipstack"><span class="chip info">${esc(v.channel)}</span>${v.revised ? '<span class="chip violet">✎ revised</span>' : ""}</span><h3>${esc(v.summary)}</h3>${state}</div>
+      <div class="card-head"><span class="chipstack"><span class="chip info">${esc(v.channel)}</span>${v.revised ? '<span class="chip violet">✎ revised</span>' : ""}</span><h3>${esc(v.title || v.summary)}</h3>${state}</div>
       <div class="meta">From ${esc(v.event.sender_name || "")} &lt;${esc(v.event.sender_address || "")}&gt; · ${esc(v.event.received || "")}${opp ? " · " + opp : ""}</div>
     </div></summary>
     <div class="dbody">
+    ${v.follow_up || !v.summary || v.summary === v.title ? "" : `<p class="fullsum">${esc(v.summary)}</p>`}
     ${lock}
     ${(v.schedule || {}).calendar_checked ? `<div class="calcheck" title="The times this reply offers are checked against every calendar in your Google Calendar on each check (every few minutes) and again right before it is sent. If something is booked over them, the reply is written again with fresh times.">✓ Times checked against your Google Calendar ${esc(v.schedule.calendar_checked)}</div>` : ""}
     <div class="chips">

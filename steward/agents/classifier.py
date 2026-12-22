@@ -48,6 +48,7 @@ def normalize(raw: dict[str, Any], cfg_tz: str) -> dict[str, Any]:
     out = {
         "is_recruiter_related": bool(raw.get("is_recruiter_related", True)),
         "needs_reply": bool(raw.get("needs_reply", True)),
+        "title": str(raw.get("title", "")).strip()[:120],
         "summary": str(raw.get("summary", ""))[:300],
         "company": str(raw.get("company", "")).strip(),
         "role": str(raw.get("role", "")).strip(),

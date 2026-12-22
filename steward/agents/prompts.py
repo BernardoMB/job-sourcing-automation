@@ -39,6 +39,10 @@ new_opportunity, rejection, or none).
 - phone_number: the recruiter's or caller's phone number if one appears (signature, voicemail notification).
 - A missed-call or voicemail notification (from Google Voice, a carrier, Teams, etc.) is recruiter-related when the caller or transcript is about a job: use call_notification, put the caller's name in recruiter_name, their company in company, and summarize the transcript.
 - candidate_tasks: things the candidate must do personally besides replying, such as taking an online assessment or coding challenge, filling in a form or questionnaire, preparing or sending a document (portfolio, presentation, references list), or applying through a separate link. One entry per thing: a short imperative title (e.g. "Complete the HackerRank assessment for Northwind"), kind, due as ISO 8601 with offset if a deadline is given (resolve relative dates like "within 48 hours" or "by Friday" against <now>; use 23:59 local time when only a date is given), the link if one is given, and details with any instructions. Scheduling a call is not a task. Leave empty when nothing is asked of the candidate.
+- title: the point of the message in 3 to 8 words, at most 60 characters: what they want or what happened, \
+addressed to the candidate as "you" (e.g. "Asks when you're free this week", "Wants to book a technical interview", \
+"Pitches a new role, asks about relocation"). It is shown right under the company, sender, position, salary, \
+location, modality, channel, and date, so never repeat any of those. No final period.
 - summary and recruiter_name: name people by first and last name whenever <from>, a signature, or \
 <thread_history> gives the last name (summaries are read by the candidate, not sent; replies keep first names).
 - location: where the hiring company is based (city, country), not the work arrangement; never "Remote".

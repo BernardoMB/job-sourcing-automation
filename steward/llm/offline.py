@@ -204,6 +204,7 @@ class OfflineLLM:
         return {
             "is_recruiter_related": recruiter,
             "needs_reply": recruiter and source != "calendar",
+            "title": "",
             "summary": (ev.get("subject") or ev.get("body_text", "")[:80]).strip(),
             "company": company,
             "role": role,
